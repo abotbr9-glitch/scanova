@@ -7,3 +7,4 @@ Build: `brew install xcodegen && xcodegen generate`, then open `Scanova.xcodepro
 See `docs/` for architecture, build, App Store Connect setup, and honest gaps.
 CI: GitHub Actions compiles the app and runs unit tests on every push to `main`.
 
+CI status: compile verified; unit-test diagnostics in progress.
