@@ -33,6 +33,8 @@ targets:
       properties:
         CFBundleDisplayName: SCANOVA
         CFBundleName: Scanova
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         # Arabic is the default development language; English is also supported.
         CFBundleDevelopmentRegion: ar
         CFBundleLocalizations:
