@@ -5,14 +5,16 @@ import Vision
 // MARK: - Arabic-aware normalization for search
 enum TextNormalizer {
     static func normalize(_ text: String) -> String {
-        var s = text.lowercased().replacingOccurrences(of: "ـ", with: "")
+        // Strip tatweel and Arabic diacritics (tashkeel) first: a letter plus
+        // a diacritic is a single Character (e.g. "ةِ"), so mapping before
+        // stripping would miss it and normalization would not be idempotent.
+        var s = text.lowercased().unicodeScalars
+            .filter { !(0x064B...0x0652).contains($0.value) && $0.value != 0x0670 && $0.value != 0x0640 }
+            .map(String.init).joined()
         let map: [Character: Character] = [
-            "ة": "ه", "ى": "ي", "إ": "ا", "أ": "ا", "آ": "ا", "ؤ": "و", "ئ": "ي", "ـ": " "
+            "ة": "ه", "ى": "ي", "إ": "ا", "أ": "ا", "آ": "ا", "ؤ": "و", "ئ": "ي"
         ]
         s = String(s.map { map[$0] ?? $0 })
-        // Strip Arabic diacritics (tashkeel)
-        s = s.unicodeScalars.filter { !(0x064B...0x0652).contains($0.value) && $0.value != 0x0670 }
-            .map(String.init).joined()
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
