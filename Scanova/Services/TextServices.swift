@@ -171,8 +171,8 @@ enum InvoiceExtractor {
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         data.storeName = lines.first
         data.dateText = OCRService.dates(in: text).first
-        if let m = OCRService.matches(#"(?:فاتورة|invoice|رقم|no\.?|#)\s*[:#]?\s*([A-Z0-9\-]{3,})"#,
-                                      text.lowercased()).first {
+        if let m = OCRService.matches(#"(?i)(?:invoice\s*(?:number|no\.?)?|رقم\s*الفاتورة|فاتورة|رقم|#)\s*[:#]?\s*([A-Z0-9][A-Z0-9\-]{2,})"#,
+                                      text).first {
             data.invoiceNumber = m.components(separatedBy: CharacterSet(charactersIn: " :#")).last
         }
         func amount(near keywords: [String]) -> Double? {
