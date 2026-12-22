@@ -1,16 +1,22 @@
 import XCTest
 import PDFKit
+import UIKit
 @testable import Scanova
 
 final class PDFServiceTests: XCTestCase {
 
-    /// Builds a valid PDF with the given number of blank pages using PDFKit.
+    /// Builds a valid PDF with the given number of real pages (A4-ish).
     private func makePDF(pageCount: Int) -> Data {
-        let document = PDFDocument()
-        for index in 0..<pageCount {
-            document.insert(PDFPage(), at: index)
+        let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let renderer = UIGraphicsPDFRenderer(bounds: bounds)
+        return renderer.pdfData { context in
+            for index in 0..<pageCount {
+                context.beginPage()
+                ("Page \(index + 1)" as NSString).draw(
+                    at: CGPoint(x: 40, y: 40),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+            }
         }
-        return document.dataRepresentation() ?? Data()
     }
 
     // MARK: - pageCount
