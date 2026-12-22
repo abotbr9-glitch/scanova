@@ -9,3 +9,4 @@ CI: GitHub Actions compiles the app and runs unit tests on every push to `main`.
 
 CI status: compile verified; unit-test diagnostics in progress.
 CI retry: macOS runner capacity.
+CI retry 2.
