@@ -1,0 +1,103 @@
+# SCANOVA — XcodeGen project spec (source of truth; generate with `xcodegen generate`)
+name: Scanova
+
+options:
+  bundleIdPrefix: com.sultan509
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    MARKETING_VERSION: "1.0"
+    # Placeholder only: set a new, unique build number before every upload
+    # (the TestFlight workflow overrides this via its build_number input).
+    CURRENT_PROJECT_VERSION: "100"
+    DEVELOPMENT_TEAM: "" # Set via CI secret APPLE_TEAM_ID / locally; never hard-code here.
+
+targets:
+  Scanova:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Scanova
+    entitlements:
+      path: Scanova/Scanova.entitlements
+      properties: {}
+    info:
+      path: Scanova/Info.plist
+      properties:
+        CFBundleDisplayName: SCANOVA
+        CFBundleName: Scanova
+        # Arabic is the default development language; English is also supported.
+        CFBundleDevelopmentRegion: ar
+        CFBundleLocalizations:
+          - ar
+          - en
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Usage descriptions are bilingual (Arabic + English) so the system
+        # prompt is understandable in either language. Replace with localized
+        # InfoPlist.strings in the implementation step if per-language prompts
+        # are preferred.
+        NSCameraUsageDescription: "يستخدم SCANOVA الكاميرا لمسح المستندات وتحويلها إلى PDF على جهازك. SCANOVA uses the camera to scan documents into PDFs on your device."
+        NSPhotoLibraryUsageDescription: "يستخدم SCANOVA مكتبة الصور لاستيراد الصور التي تختارها وتحويلها إلى PDF. SCANOVA uses your photo library to import images you select and convert them to PDF."
+        NSPhotoLibraryAddUsageDescription: "يستخدم SCANOVA مكتبة الصور لحفظ صور الصفحات التي تصدّرها. SCANOVA uses your photo library to save page images you export."
+        NSFaceIDUsageDescription: "يستخدم SCANOVA Face ID لقفل التطبيق وحماية مستنداتك. SCANOVA uses Face ID to lock the app and protect your documents."
+        # Notifications: iOS has no Info.plist usage-description key for
+        # notifications. Authorization is requested at runtime via
+        # UNUserNotificationCenter, preceded by in-app Arabic/English
+        # explanation text. Local reminders only; no push server.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sultan509.scanova
+        PRODUCT_NAME: Scanova
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1" # iPhone
+        ENABLE_PREVIEWS: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
+
+  ScanovaTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ScanovaTests
+    dependencies:
+      - target: Scanova
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sultan509.scanova.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Scanova.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Scanova"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  Scanova:
+    build:
+      targets:
+        Scanova: all
+        ScanovaTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - ScanovaTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

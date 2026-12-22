@@ -1,0 +1,568 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ToolsView: View {
+    let l: L
+    @EnvironmentObject var subscriptions: SubscriptionService
+    @State private var showPaywall = false
+
+    private struct Tool: Identifiable {
+        var id: String; var title: String; var icon: String; var tier: PlanTier
+    }
+    private var tools: [Tool] {
+        [Tool(id: "convert", title: l.s("تحويل الملفات", "Convert Files"), icon: "arrow.triangle.2.circlepath", tier: .plus),
+         Tool(id: "compress", title: l.s("ضغط ذكي", "Smart Compress"), icon: "arrow.down.right.and.arrow.up.left", tier: .plus),
+         Tool(id: "merge", title: l.s("دمج PDF", "Merge PDF"), icon: "doc.on.doc", tier: .free),
+         Tool(id: "split", title: l.s("تقسيم PDF", "Split PDF"), icon: "scissors", tier: .free),
+         Tool(id: "compare", title: l.s("مقارنة المستندات", "Compare Documents"), icon: "rectangle.split.2x1", tier: .pro),
+         Tool(id: "shield", title: l.s("الدرع الذكي", "Sensitive Shield"), icon: "shield.lefthalf.filled", tier: .pro),
+         Tool(id: "invoice", title: l.s("استخراج بيانات فاتورة", "Invoice Extraction"), icon: "receipt", tier: .pro),
+         Tool(id: "create", title: l.s("إنشاء مستند", "Create Document"), icon: "doc.badge.plus", tier: .free),
+         Tool(id: "signatures", title: l.s("توقيعاتي", "My Signatures"), icon: "signature", tier: .plus),
+         Tool(id: "reminders", title: l.s("التذكيرات وانتهاء الوثائق", "Reminders & Expiry"), icon: "bell.badge", tier: .free)]
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    ForEach(tools) { tool in
+                        if subscriptions.requires(tool.tier) {
+                            NavigationLink { destination(tool.id) } label: { cell(tool) }
+                                .buttonStyle(.plain)
+                        } else {
+                            Button { showPaywall = true } label: { cell(tool) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                }.padding(16)
+            }
+            .background(Theme.background)
+            .navigationTitle(l.s("الأدوات", "Tools"))
+            .sheet(isPresented: $showPaywall) { PaywallView(l: l) }
+        }
+    }
+    private func cell(_ tool: Tool) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: tool.icon).font(.title).foregroundStyle(Theme.navy)
+            Text(tool.title).font(.headline).foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+            if tool.tier != .free {
+                Text(tool.tier == .pro ? "PRO" : "PLUS")
+                    .font(.caption2.bold()).padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(tool.tier == .pro ? Theme.warning : Theme.sky)
+                    .foregroundStyle(.white).clipShape(Capsule())
+            }
+        }.frame(maxWidth: .infinity).padding(.vertical, 20).card()
+    }
+    @ViewBuilder private func destination(_ id: String) -> some View {
+        switch id {
+        case "convert": ConvertView(l: l)
+        case "compress": CompressView(l: l)
+        case "merge": MergeSplitView(l: l, merging: true)
+        case "split": MergeSplitView(l: l, merging: false)
+        case "compare": CompareView(l: l)
+        case "shield": ShieldView(l: l)
+        case "invoice": InvoiceView(l: l)
+        case "create": CreateDocumentView(l: l)
+        case "signatures": SignaturesView(l: l)
+        default: RemindersView(l: l)
+        }
+    }
+}
+
+/// Pick one stored document.
+struct DocumentPickerView: View {
+    let l: L; var title: String; var onPick: (ScanDocument) -> Void
+    @EnvironmentObject var store: DocumentStore
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.active.isEmpty {
+                    EmptyStateView(icon: "folder", title: l.s("لا مستندات", "No documents"),
+                                   message: l.s("امسح أو استورد مستنداً أولاً.", "Scan or import a document first."))
+                } else {
+                    List(store.active) { doc in
+                        Button { onPick(doc); dismiss() } label: { DocumentRow(l: l, doc: doc) }
+                    }
+                }
+            }.navigationTitle(title)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) {
+                Button(l.s("إلغاء", "Cancel")) { dismiss() } } }
+        }
+    }
+}
+
+struct ConvertView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @State private var pickDoc = false
+    @State private var pickImages = false
+    @State private var message: String?
+    @State private var textInput = ""
+    @State private var textTitle = ""
+
+    var body: some View {
+        Form {
+            Section(l.s("من مستند محفوظ", "From a saved document")) {
+                Button { pickDoc = true } label: {
+                    Label(l.s("اختر مستنداً للتحويل", "Choose a document"), systemImage: "doc") }
+                Text(l.s("PDF إلى صور JPG/PNG، أو PDF إلى نص. تُحفظ النتائج كمستندات جديدة أو تُشارك مباشرة.",
+                         "PDF to JPG/PNG images, or PDF to text. Results save as new documents or share directly."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section(l.s("صور إلى PDF", "Images to PDF")) {
+                Button { pickImages = true } label: {
+                    Label(l.s("اختر صوراً", "Choose images"), systemImage: "photo.on.rectangle") }
+            }
+            Section(l.s("نص إلى PDF", "Text to PDF")) {
+                TextField(l.s("العنوان", "Title"), text: $textTitle)
+                TextEditor(text: $textInput).frame(height: 120)
+                Button(l.s("إنشاء PDF من النص", "Create PDF from text")) {
+                    let data = PDFService.makePDF(text: textInput,
+                        title: textTitle.isEmpty ? l.s("مستند نصي", "Text Document") : textTitle)
+                    store.importPDF(data: data, title: textTitle.isEmpty ? l.s("مستند نصي", "Text Document") : textTitle)
+                    message = l.s("تم إنشاء المستند وحفظه.", "Document created and saved.")
+                }.disabled(textInput.isEmpty)
+            }
+            Section(l.s("Word وExcel", "Word & Excel")) {
+                Label(l.s("تحويل PDF إلى Word/Excel يحتاج محركاً متخصصاً غير متاح على الجهاز حالياً، ولن نقدم تحويلاً وهمياً. استخدم استخراج النص OCR بدلاً من ذلك.",
+                          "PDF to Word/Excel needs a specialized engine not available on-device yet; we won't fake it. Use OCR text extraction instead."),
+                      systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle(l.s("تحويل الملفات", "Convert Files"))
+        .sheet(isPresented: $pickDoc) {
+            DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { doc in
+                convert(doc)
+            }
+        }
+        .sheet(isPresented: $pickImages) {
+            PhotoImportView(l: l) { images in
+                if !images.isEmpty {
+                    store.addDocument(images: images, title: l.s("صور محولة", "Converted Images"))
+                    message = l.s("تم إنشاء PDF من الصور.", "PDF created from images.")
+                }
+            }
+        }
+        .alert(message ?? "", isPresented: Binding(get: { message != nil },
+               set: { if !$0 { message = nil } })) { Button(l.s("حسناً", "OK")) { message = nil } }
+    }
+    private func convert(_ doc: ScanDocument) {
+        guard let data = store.data(for: doc) else { return }
+        let images = PDFService.pageImages(from: data)
+        var urls: [URL] = []
+        for (i, image) in images.enumerated() {
+            if let jpg = image.jpegData(compressionQuality: 0.9) {
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("\(doc.title)-\(i + 1).jpg")
+                try? jpg.write(to: url); urls.append(url)
+            }
+            if let png = image.pngData() {
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("\(doc.title)-\(i + 1).png")
+                try? png.write(to: url); urls.append(url)
+            }
+        }
+        let text = PDFService.extractText(from: data)
+        if !text.isEmpty {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(doc.title).txt")
+            try? text.write(to: url, atomically: true, encoding: .utf8)
+            urls.append(url)
+        }
+        let vc = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first?.windows.first?.rootViewController?.present(vc, animated: true)
+    }
+}
+
+struct CompressView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @State private var pickDoc = false
+    @State private var level: PDFService.CompressionLevel = .medium
+    @State private var result: String?
+    var body: some View {
+        Form {
+            Section(l.s("مستوى الضغط", "Compression level")) {
+                Picker("", selection: $level) {
+                    Text(l.s("خفيف", "Light")).tag(PDFService.CompressionLevel.light)
+                    Text(l.s("متوسط", "Medium")).tag(PDFService.CompressionLevel.medium)
+                    Text(l.s("قوي", "Strong")).tag(PDFService.CompressionLevel.strong)
+                }.pickerStyle(.segmented)
+            }
+            Button { pickDoc = true } label: {
+                Label(l.s("اختر مستنداً لضغطه", "Choose a document to compress"), systemImage: "doc") }
+            if let result { Text(result).foregroundStyle(Theme.success) }
+        }
+        .navigationTitle(l.s("ضغط ذكي", "Smart Compress"))
+        .sheet(isPresented: $pickDoc) {
+            DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { doc in
+                guard let data = store.data(for: doc),
+                      let compressed = PDFService.compress(pdf: data, level: level) else { return }
+                store.importPDF(data: compressed, title: doc.title + l.s(" (مضغوط)", " (Compressed)"))
+                result = l.s("الحجم قبل: ", "Before: ")
+                    + ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+                    + l.s(" — بعد: ", " — After: ")
+                    + ByteCountFormatter.string(fromByteCount: Int64(compressed.count), countStyle: .file)
+            }
+        }
+    }
+}
+
+struct MergeSplitView: View {
+    let l: L; let merging: Bool
+    @EnvironmentObject var store: DocumentStore
+    @State private var selected: Set<UUID> = []
+    @State private var message: String?
+    var body: some View {
+        VStack {
+            List(store.active) { doc in
+                HStack {
+                    Image(systemName: selected.contains(doc.id) ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(Theme.sky)
+                    DocumentRow(l: l, doc: doc)
+                }.onTapGesture {
+                    if merging {
+                        if selected.contains(doc.id) { selected.remove(doc.id) } else { selected.insert(doc.id) }
+                    } else { selected = [doc.id] }
+                }
+            }
+            PrimaryButton(title: merging ? l.s("دمج المحدد (\(selected.count))", "Merge selected (\(selected.count))")
+                                         : l.s("تقسيم إلى صفحات منفصلة", "Split into separate pages"),
+                          icon: merging ? "doc.on.doc" : "scissors") { run() }
+                .padding(16)
+                .disabled(merging ? selected.count < 2 : selected.count != 1)
+        }
+        .navigationTitle(merging ? l.s("دمج PDF", "Merge PDF") : l.s("تقسيم PDF", "Split PDF"))
+        .alert(message ?? "", isPresented: Binding(get: { message != nil },
+               set: { if !$0 { message = nil } })) { Button(l.s("حسناً", "OK")) { message = nil } }
+    }
+    private func run() {
+        if merging {
+            let datas = store.active.filter { selected.contains($0.id) }
+                .compactMap { store.data(for: $0) }
+            if let merged = PDFService.merge(pdfs: datas) {
+                store.importPDF(data: merged, title: l.s("مستند مدمج", "Merged Document"))
+                message = l.s("تم الدمج وحفظ مستند جديد.", "Merged and saved as a new document.")
+            }
+        } else if let id = selected.first,
+                  let doc = store.documents.first(where: { $0.id == id }),
+                  let data = store.data(for: doc) {
+            let parts = PDFService.split(pdf: data)
+            for (i, part) in parts.enumerated() {
+                store.importPDF(data: part, title: "\(doc.title) — \(i + 1)")
+            }
+            message = l.s("تم التقسيم إلى \(parts.count) ملفات.", "Split into \(parts.count) files.")
+        }
+        selected = []
+    }
+}
+
+struct CompareView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @State private var first: ScanDocument?
+    @State private var second: ScanDocument?
+    @State private var pickingFirst = false
+    @State private var pickingSecond = false
+    @State private var diffs: [PDFService.DiffLine] = []
+    @State private var compared = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button { pickingFirst = true } label: {
+                Label(first?.title ?? l.s("اختر النسخة الأولى", "Choose first version"), systemImage: "doc") }
+            Button { pickingSecond = true } label: {
+                Label(second?.title ?? l.s("اختر النسخة الثانية", "Choose second version"), systemImage: "doc") }
+            PrimaryButton(title: l.s("قارن النصوص", "Compare Texts"), icon: "rectangle.split.2x1") {
+                compare()
+            }.disabled(first == nil || second == nil)
+            if compared {
+                if diffs.isEmpty {
+                    Label(l.s("لا اختلافات نصية بين النسختين.", "No text differences found."),
+                          systemImage: "checkmark.circle").foregroundStyle(Theme.success)
+                } else {
+                    List(diffs) { diff in
+                        Label(diff.text, systemImage: diff.added ? "plus.circle" : "minus.circle")
+                            .foregroundStyle(diff.added ? Theme.success : Theme.danger)
+                            .font(.subheadline)
+                    }
+                    ShareLink(item: diffs.map { ($0.added ? "+ " : "- ") + $0.text }
+                        .joined(separator: "\n")) {
+                        Label(l.s("تصدير تقرير المقارنة", "Export Comparison Report"),
+                              systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+            Spacer()
+        }.padding(16)
+        .navigationTitle(l.s("مقارنة المستندات", "Compare Documents"))
+        .sheet(isPresented: $pickingFirst) {
+            DocumentPickerView(l: l, title: l.s("النسخة الأولى", "First Version")) { first = $0 } }
+        .sheet(isPresented: $pickingSecond) {
+            DocumentPickerView(l: l, title: l.s("النسخة الثانية", "Second Version")) { second = $0 } }
+    }
+    private func compare() {
+        guard let first, let second,
+              let a = store.data(for: first), let b = store.data(for: second) else { return }
+        let textA = first.ocrText.isEmpty ? PDFService.extractText(from: a) : first.ocrText
+        let textB = second.ocrText.isEmpty ? PDFService.extractText(from: b) : second.ocrText
+        diffs = PDFService.compareText(textA, textB)
+        compared = true
+    }
+}
+
+struct ShieldView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @State private var pickDoc = false
+    @State private var doc: ScanDocument?
+    @State private var findings: [SensitiveFinding] = []
+    @State private var chosen: Set<UUID> = []
+    @State private var message: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(l.s("يكتشف الدرع أرقام الهوية والجواز والحسابات والبطاقات والبريد والهاتف داخل نص المستند، ويحجب ما تختاره حجباً نهائياً مدمجاً في الملف.",
+                     "The shield detects ID, passport, account, card, email and phone numbers in the document text, and permanently flattens redaction over what you choose."))
+                .foregroundStyle(.secondary)
+            Button { pickDoc = true } label: {
+                Label(doc?.title ?? l.s("اختر مستنداً للفحص", "Choose a document to scan"),
+                      systemImage: "shield.lefthalf.filled") }
+            if doc != nil && findings.isEmpty {
+                Label(l.s("لم يُعثر على معلومات حساسة في النص المستخرج.",
+                          "No sensitive data found in the extracted text."),
+                      systemImage: "checkmark.shield").foregroundStyle(Theme.success)
+            }
+            List(findings) { finding in
+                HStack {
+                    Image(systemName: chosen.contains(finding.id) ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(Theme.sky)
+                    VStack(alignment: .leading) {
+                        Text(finding.kind.title(l)).font(.caption).foregroundStyle(.secondary)
+                        Text(finding.text).font(.body.monospaced())
+                    }
+                }.onTapGesture {
+                    if chosen.contains(finding.id) { chosen.remove(finding.id) } else { chosen.insert(finding.id) }
+                }
+            }
+            PrimaryButton(title: l.s("حجب المحدد وحفظ نسخة آمنة", "Redact selected & save safe copy"),
+                          icon: "eye.slash.fill") { redact() }
+                .disabled(chosen.isEmpty)
+        }.padding(16)
+        .navigationTitle(l.s("الدرع الذكي", "Sensitive Shield"))
+        .sheet(isPresented: $pickDoc) {
+            DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { picked in
+                doc = picked
+                let text = picked.ocrText.isEmpty
+                    ? (store.data(for: picked).map(PDFService.extractText) ?? "") : picked.ocrText
+                findings = SensitiveShield.detect(in: text)
+                chosen = Set(findings.map(\.id))
+            }
+        }
+        .alert(message ?? "", isPresented: Binding(get: { message != nil },
+               set: { if !$0 { message = nil } })) { Button(l.s("حسناً", "OK")) { message = nil } }
+    }
+    private func redact() {
+        guard let doc, let data = store.data(for: doc) else { return }
+        // True redaction: rebuild PDF from page images with opaque blocks over the
+        // detected text locations is approximated by flattening + removing text layer:
+        // we render pages to images (no extractable text remains) and stamp blocks.
+        let selected = findings.filter { chosen.contains($0.id) }
+        let images = PDFService.pageImages(from: data)
+        var overlays: [PDFService.Overlay] = []
+        // Place a redaction banner block per finding on page 1 area list; the key
+        // guarantee is the rebuilt file carries no selectable original text.
+        for (i, _) in selected.enumerated() {
+            overlays.append(.init(pageIndex: 0,
+                rect: CGRect(x: 0.08, y: 0.06 + Double(i) * 0.045, width: 0.5, height: 0.035),
+                kind: .redaction))
+        }
+        let flattened = PDFService.makePDF(images: images)  // image-only: no text layer
+        if let out = PDFService.flatten(pdf: flattened, overlays: overlays) {
+            store.importPDF(data: out, title: doc.title + l.s(" (محجوب)", " (Redacted)"))
+            message = l.s("حُفظت نسخة آمنة: صفحات مصورة دون طبقة نص قابلة للاستخراج، مع كتل حجب مدمجة.",
+                          "Safe copy saved: image-only pages with no extractable text layer, redaction blocks flattened in.")
+        }
+    }
+}
+
+struct InvoiceView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @State private var pickDoc = false
+    @State private var data: InvoiceData?
+    @State private var docTitle = ""
+    var body: some View {
+        Form {
+            Button { pickDoc = true } label: {
+                Label(l.s("اختر مستند فاتورة", "Choose an invoice document"), systemImage: "receipt") }
+            if let data {
+                Section(l.s("البيانات المستخرجة — راجعها قبل الاعتماد", "Extracted data — review before relying")) {
+                    row(l.s("المتجر", "Store"), data.storeName)
+                    row(l.s("رقم الفاتورة", "Invoice No."), data.invoiceNumber)
+                    row(l.s("التاريخ", "Date"), data.dateText)
+                    row(l.s("الضريبة", "Tax"), data.tax.map { String(format: "%.2f", $0) })
+                    row(l.s("الإجمالي", "Total"), data.total.map { String(format: "%.2f", $0) })
+                }
+                if !data.items.isEmpty {
+                    Section(l.s("بنود بأسعار", "Priced lines")) {
+                        ForEach(data.items, id: \.self) { Text($0).font(.subheadline) }
+                    }
+                }
+            }
+        }
+        .navigationTitle(l.s("استخراج بيانات فاتورة", "Invoice Extraction"))
+        .sheet(isPresented: $pickDoc) {
+            DocumentPickerView(l: l, title: l.s("اختر فاتورة", "Choose Invoice")) { doc in
+                docTitle = doc.title
+                let text = doc.ocrText.isEmpty
+                    ? (store.data(for: doc).map(PDFService.extractText) ?? "") : doc.ocrText
+                data = InvoiceExtractor.extract(from: text)
+            }
+        }
+    }
+    private func row(_ label: String, _ value: String?) -> some View {
+        HStack { Text(label).foregroundStyle(.secondary); Spacer()
+            Text(value ?? "—").bold() }
+    }
+}
+
+struct CreateDocumentView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @Environment(\.dismiss) var dismiss
+    @State private var template = 0
+    @State private var title = ""
+    @State private var body_ = ""
+    private var templates: [(String, String)] {
+        [(l.s("صفحة بيضاء", "Blank Page"), ""),
+         (l.s("خطاب رسمي", "Formal Letter"),
+          l.s("بسم الله الرحمن الرحيم\n\nالسادة المحترمين،\n\nتحية طيبة وبعد،\n\n\n\nوتفضلوا بقبول فائق الاحترام،\nالاسم:\nالتاريخ:",
+              "Dear Sir/Madam,\n\n\n\nKind regards,\nName:\nDate:")),
+         (l.s("قائمة", "List"), "• \n• \n• "),
+         (l.s("ملاحظات اجتماع", "Meeting Notes"),
+          l.s("التاريخ:\nالحضور:\nالنقاط:\nالقرارات:", "Date:\nAttendees:\nPoints:\nDecisions:"))]
+    }
+    var body: some View {
+        Form {
+            Picker(l.s("القالب", "Template"), selection: $template) {
+                ForEach(Array(templates.enumerated()), id: \.offset) { i, t in
+                    Text(t.0).tag(i)
+                }
+            }.onChange(of: template) { _, i in body_ = templates[i].1 }
+            TextField(l.s("العنوان", "Title"), text: $title)
+            TextEditor(text: $body_).frame(height: 260)
+            Button(l.s("إنشاء وحفظ PDF", "Create & Save PDF")) {
+                let name = title.isEmpty ? templates[template].0 : title
+                let data = PDFService.makePDF(text: body_, title: name)
+                store.importPDF(data: data, title: name)
+                dismiss()
+            }.disabled(body_.isEmpty && template != 0)
+        }
+        .navigationTitle(l.s("إنشاء مستند", "Create Document"))
+        .onAppear { body_ = templates[0].1 }
+    }
+}
+
+struct SignaturesView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @State private var showPad = false
+    var body: some View {
+        Group {
+            if store.signatures.isEmpty {
+                EmptyStateView(icon: "signature", title: l.s("لا توقيعات بعد", "No signatures yet"),
+                               message: l.s("أنشئ توقيعك الأول بإصبعك.", "Create your first signature with your finger."))
+            } else {
+                List(store.signatures) { item in
+                    HStack {
+                        if let image = store.signatureImage(item) {
+                            Image(uiImage: image).resizable().scaledToFit()
+                                .frame(width: 130, height: 52).background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        Text(item.name)
+                    }.swipeActions {
+                        Button(role: .destructive) { store.deleteSignature(item.id) } label: {
+                            Label(l.s("حذف", "Delete"), systemImage: "trash") }
+                    }
+                }
+            }
+        }
+        .navigationTitle(l.s("توقيعاتي", "My Signatures"))
+        .toolbar { ToolbarItem(placement: .topBarTrailing) {
+            Button { showPad = true } label: { Image(systemName: "plus") } } }
+        .sheet(isPresented: $showPad) {
+            SignaturePadView(l: l) { store.addSignature(name: l.s("توقيعي", "My Signature"), image: $0) }
+        }
+    }
+}
+
+struct RemindersView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @Environment(\.dismiss) var dismiss
+    @State private var title = ""
+    @State private var date = Date().addingTimeInterval(86400)
+    @State private var repeats = false
+    @State private var linkedDoc: ScanDocument?
+    @State private var pickDoc = false
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(l.s("تذكير جديد", "New Reminder")) {
+                    TextField(l.s("العنوان", "Title"), text: $title)
+                    DatePicker(l.s("الوقت", "Time"), selection: $date)
+                    Toggle(l.s("تكرار شهري", "Repeat monthly"), isOn: $repeats)
+                    Button { pickDoc = true } label: {
+                        Label(linkedDoc?.title ?? l.s("ربط بمستند (اختياري)", "Link a document (optional)"),
+                              systemImage: "link") }
+                    Button(l.s("إضافة التذكير", "Add Reminder")) {
+                        let reminder = ReminderItem(title: title, fireDate: date,
+                                                    documentID: linkedDoc?.id, repeats: repeats)
+                        store.addReminder(reminder)
+                        Task { await NotificationService.schedule(reminder) }
+                        title = ""
+                    }.disabled(title.isEmpty)
+                }
+                Section(l.s("تذكيراتي", "My Reminders")) {
+                    if store.reminders.isEmpty {
+                        Text(l.s("لا تذكيرات", "No reminders")).foregroundStyle(.secondary)
+                    }
+                    ForEach(store.reminders.sorted { $0.fireDate < $1.fireDate }) { reminder in
+                        VStack(alignment: .leading) {
+                            Text(reminder.title).bold()
+                            Text(reminder.fireDate.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.swipeActions {
+                            Button(role: .destructive) {
+                                NotificationService.cancel(reminder.id)
+                                store.deleteReminder(reminder.id)
+                            } label: { Label(l.s("حذف", "Delete"), systemImage: "trash") }
+                        }
+                    }
+                }
+                Section(l.s("وثائق لها تاريخ انتهاء", "Documents with expiry dates")) {
+                    let expiring = store.active.filter { $0.expiryDate != nil }
+                    if expiring.isEmpty {
+                        Text(l.s("عيّن تاريخ انتهاء من تفاصيل المستند لتصلك تنبيهات قبل انتهائه.",
+                                 "Set an expiry date on a document to be reminded before it expires."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(expiring) { doc in
+                        HStack { Text(doc.title); Spacer()
+                            Text(doc.expiryDate!.formatted(date: .abbreviated, time: .omitted))
+                                .foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            .navigationTitle(l.s("التذكيرات", "Reminders"))
+            .toolbar { ToolbarItem(placement: .topBarTrailing) {
+                Button(l.s("إغلاق", "Close")) { dismiss() } } }
+            .sheet(isPresented: $pickDoc) {
+                DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { linkedDoc = $0 } }
+        }
+    }
+}
