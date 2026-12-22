@@ -88,7 +88,7 @@ enum PDFService {
         for data in pdfs {
             guard let doc = PDFDocument(data: data) else { continue }
             for i in 0..<doc.pageCount {
-                if let page = doc.page(at: i) { out.insert(page, at: index); index += 1 }
+                if let page = doc.page(at: i)?.copy() as? PDFPage { out.insert(page, at: index); index += 1 }
             }
         }
         return index > 0 ? out.dataRepresentation() : nil
@@ -98,7 +98,7 @@ enum PDFService {
         guard let doc = PDFDocument(data: pdf) else { return [] }
         return (0..<doc.pageCount).compactMap { i in
             guard let page = doc.page(at: i) else { return nil }
-            let single = PDFDocument(); single.insert(page, at: 0)
+            let single = PDFDocument(); if let copy = page.copy() as? PDFPage { single.insert(copy, at: 0) }
             return single.dataRepresentation()
         }
     }
@@ -107,7 +107,7 @@ enum PDFService {
         guard let doc = PDFDocument(data: pdf) else { return nil }
         let out = PDFDocument(); var at = 0
         for i in indices where i >= 0 && i < doc.pageCount {
-            if let page = doc.page(at: i) { out.insert(page, at: at); at += 1 }
+            if let page = doc.page(at: i)?.copy() as? PDFPage { out.insert(page, at: at); at += 1 }
         }
         return at > 0 ? out.dataRepresentation() : nil
     }
