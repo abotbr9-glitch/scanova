@@ -95,28 +95,55 @@ enum OCRService {
         }
     }
 
-    /// Tight rectangle covering only `value` inside a recognized line —
-    /// never the whole line or paragraph. Vision's substring box is the
-    /// authoritative tight box; it is used ALONE. (Unioning it with a
-    /// proportional estimate of a multi-line observation produced the
-    /// giant blocks covering labels and neighbouring lines.) The
-    /// proportional estimate is only a fallback when Vision gives no
-    /// substring box, and its height is capped to one line.
+    /// Tight rectangle covering only `value` inside a recognized
+    /// line — never the whole line. Vision's substring box is used
+    /// only when it is plausibly the size of the value: from a
+    /// multi-line observation it can be a full-width strip covering
+    /// the label, which is rejected in favour of the proportional
+    /// segment. Fragment matching is gone: it matched values on
+    /// unrelated lines and stacked spurious bars.
     static func rect(of value: String, in line: RecognizedLine) -> CGRect? {
-        guard SensitiveShield.lineContains(line.text, value: value)
-                || SensitiveShield.lineContainsFragment(line.text, value: value)
-        else { return nil }
+        guard SensitiveShield.lineContains(line.text, value: value) else { return nil }
         if let range = SensitiveShield.range(of: value, in: line.text),
            let box = try? line.candidate.boundingBox(for: range) {
             let r = SensitiveShield.topLeftRect(fromVisionBox: box.boundingBox)
-            if r.width > 0, r.height > 0 {
-                return SensitiveShield.capped(r)
+            if SensitiveShield.isPlausible(r, value: value),
+               r.height <= line.rect.height * 1.4 {
+                return r
             }
         }
-        guard let estimate = SensitiveShield.proportionalRect(
+        return SensitiveShield.proportionalRect(
             lineRect: line.rect, lineText: line.text, value: value)
-        else { return nil }
-        return SensitiveShield.capped(estimate)
+    }
+
+    /// Crop the line region from the page image and re-OCR it, so
+    /// Vision sees a single line and the substring box is tight.
+    /// Returns the rect mapped back to normalized page coordinates.
+    static func croppedRect(of value: String, in line: RecognizedLine,
+                            image: UIImage) async -> CGRect? {
+        guard let cg = image.cgImage else { return nil }
+        let pad: CGFloat = 0.012
+        let crop = CGRect(x: max(0, line.rect.minX - pad),
+                          y: max(0, line.rect.minY - pad),
+                          width: min(1 - max(0, line.rect.minX - pad), line.rect.width + pad * 2),
+                          height: min(1 - max(0, line.rect.minY - pad), line.rect.height + pad * 2))
+        let pixel = CGRect(x: crop.minX * CGFloat(cg.width),
+                           y: crop.minY * CGFloat(cg.height),
+                           width: crop.width * CGFloat(cg.width),
+                           height: crop.height * CGFloat(cg.height))
+        guard pixel.width > 8, pixel.height > 8,
+              let cropped = cg.cropping(to: pixel) else { return nil }
+        let cropImage = UIImage(cgImage: cropped)
+        for cropLine in await recognizeLines(image: cropImage)
+        where SensitiveShield.lineContains(cropLine.text, value: value) {
+            guard let r = rect(of: value, in: cropLine) else { continue }
+            let mapped = CGRect(x: crop.minX + r.minX * crop.width,
+                                y: crop.minY + r.minY * crop.height,
+                                width: r.width * crop.width,
+                                height: r.height * crop.height)
+            if SensitiveShield.isPlausible(mapped, value: value) { return mapped }
+        }
+        return nil
     }
 
     private static func cgOrientation(_ image: UIImage) -> CGImagePropertyOrientation {
@@ -454,6 +481,20 @@ enum SensitiveShield {
                       width: rect.width, height: maxHeight)
     }
 
+    /// A rect is plausibly the size of `value` alone: one line
+    /// high, and width consistent with the character count (a
+    /// full-line strip for a short value, or a paragraph box, is
+    /// rejected). Character width is roughly 0.25–0.85× line height.
+    static func isPlausible(_ rect: CGRect, value: String) -> Bool {
+        guard rect.width > 0, rect.height > 0,
+              rect.height <= 0.05, rect.width <= 0.85,
+              rect.minX >= -0.01, rect.minY >= -0.01,
+              rect.maxX <= 1.01, rect.maxY <= 1.01 else { return false }
+        let chars = CGFloat(max(1, value.count))
+        return rect.width <= chars * rect.height * 0.9 + 0.02
+            && rect.width >= chars * rect.height * 0.18
+    }
+
     /// Drop near-duplicate rects for the same occurrence (PDF text box
     /// and OCR box of one value) without unioning them into a wider
     /// block. Distinct occurrences on the page are all kept.
@@ -533,9 +574,18 @@ enum SensitiveShield {
         widthFrac = min(widthFrac, 1)
         startFrac = min(max(startFrac, 0), 1 - widthFrac)
         let isRTL = lineText.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
-        let x = isRTL
+        var x = isRTL
             ? lineRect.maxX - (startFrac + widthFrac) * lineRect.width
             : lineRect.minX + startFrac * lineRect.width
+        // Character-count proportion can understate the value's
+        // width (digits are wider than average label letters).
+        // Expand to a minimum plausible width, anchored at the
+        // label side so expansion grows away from the label.
+        let minWidth = CGFloat(value.count) * lineRect.height * 0.5
+        var width = max(widthFrac * lineRect.width, minWidth)
+        width = min(width, lineRect.width)
+        if isRTL { x = x + widthFrac * lineRect.width - width }
+        x = min(max(x, lineRect.minX), lineRect.maxX - width)
         // A Vision observation can span several lines; its height is
         // NOT one line height. Cap to a single estimated line and
         // place it on the row the value's character offset implies,
@@ -543,14 +593,14 @@ enum SensitiveShield {
         let singleLine: CGFloat = 0.028
         guard lineRect.height > singleLine * 1.6 else {
             return CGRect(x: x, y: lineRect.minY,
-                          width: widthFrac * lineRect.width, height: lineRect.height)
+                          width: width, height: lineRect.height)
         }
         let rows = max(1, (lineRect.height / singleLine).rounded())
         let rowHeight = lineRect.height / rows
         let charFrac = startFrac
         let row = min(rows - 1, (charFrac * rows).rounded(.down))
         return CGRect(x: x, y: lineRect.minY + row * rowHeight,
-                      width: widthFrac * lineRect.width, height: rowHeight)
+                      width: width, height: rowHeight)
     }
 
     /// Drop findings whose value is only a fragment of a longer finding
