@@ -436,9 +436,10 @@ struct ShieldView: View {
                 Image(uiImage: img).resizable().frame(width: w, height: h).offset(x: ox, y: oy)
                 if !showOriginal {
                     ForEach(Array(activeRects.enumerated()), id: \.offset) { _, r in
+                        let pr = SensitiveShield.aspectFitRect(normalized: r, imageSize: img.size, container: geo.size)
                         Rectangle().fill(Color.black)
-                            .frame(width: r.width * w, height: r.height * h)
-                            .offset(x: ox + r.minX * w, y: oy + r.minY * h)
+                            .frame(width: pr.width, height: pr.height)
+                            .offset(x: pr.minX, y: pr.minY)
                     }
                     if let d = dragRect {
                         Rectangle().fill(Color.black.opacity(0.7))
@@ -447,6 +448,7 @@ struct ShieldView: View {
                     }
                 }
             }
+            .environment(\.layoutDirection, .leftToRight)
             .gesture(manualMode ? DragGesture(minimumDistance: 4)
                 .onChanged { v in
                     let p = CGPoint(x: (v.location.x - ox) / w, y: (v.location.y - oy) / h)
