@@ -253,7 +253,7 @@ enum PDFService {
             for (index, groups) in rowGroupsByPage.enumerated() where index < images.count {
                 for group in groups {
                     let rowLines = group.map { linesByPage[index][$0] }
-                    let rowText = rowLines.map(\.text).joined(separator: " ")
+                    let rowText = rowLines.map(\.text).joined(separator: "\u{1F}")
                     let hasLabel = kinds.contains { SensitiveShield.lineHasLabel(rowText, kind: $0) }
                     let hasValue = SensitiveShield.lineContains(rowText, value: value)
                     let hasFragment = SensitiveShield.lineContainsFragment(rowText, value: value)
@@ -615,7 +615,7 @@ enum PDFService {
             let lines = await OCRService.recognizeLines(image: image)
             let rows = SensitiveShield.groupedOCRRows(rects: lines.map(\.rect))
             let text = rows.map { indices in
-                indices.map { lines[$0].text }.joined(separator: " ")
+                indices.map { lines[$0].text }.joined(separator: "\u{1F}")
             }.joined(separator: "\n")
             pages.append(text)
         }
