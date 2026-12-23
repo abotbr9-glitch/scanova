@@ -469,3 +469,23 @@ final class ShieldPlacementTests: XCTestCase {
         XCTAssertLessThan(r.maxX, line.maxX - 0.05)
     }
 }
+
+final class ShieldEditStateTests: XCTestCase {
+    func testUndoRedoSelectionAndManual() {
+        var s = ShieldEditState(); let a = UUID(), b = UUID()
+        s.toggle(a); s.toggle(b); s.toggle(a)
+        XCTAssertEqual(s.chosen, [b])
+        s.undo(); XCTAssertEqual(s.chosen, [a, b])
+        s.undo(); XCTAssertEqual(s.chosen, [a])
+        s.redo(); XCTAssertEqual(s.chosen, [a, b])
+        s.addManual(.init(pageIndex: 0, rect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.03)))
+        XCTAssertEqual(s.manual.count, 1)
+        s.clearAll(); XCTAssertTrue(s.chosen.isEmpty && s.manual.isEmpty)
+        s.undo(); XCTAssertEqual(s.manual.count, 1)
+    }
+    func testVerifyRedactedRejectsTextLayer() {
+        let pdf = PDFService.makePDF(text: "IBAN SA0380000000608010167519", title: "t")
+        XCTAssertFalse(PDFService.verifyRedacted(pdf, original: pdf,
+                                                 values: ["SA0380000000608010167519"]))
+    }
+}
