@@ -166,7 +166,18 @@ enum PDFService {
                     abs($0.midY - firstBox.midY) <= max(firstBox.height, $0.height)
                 }
                 guard !sameLine.isEmpty else { continue }
-                let bounds = sameLine.dropFirst().reduce(firstBox) { $0.union($1) }
+                var bounds = sameLine.dropFirst().reduce(firstBox) { $0.union($1) }
+                // Character bounds can drop leading glyphs; the
+                // selection bounds for the exact range cover the
+                // whole value. Union both (same line only).
+                if let sel = page.selection(for: NSRange(location: first,
+                                                         length: last - first + 1)) {
+                    let sb = sel.bounds(for: page)
+                    if sb.width > 0, sb.height > 0,
+                       abs(sb.midY - bounds.midY) <= max(bounds.height, sb.height) {
+                        bounds = bounds.union(sb)
+                    }
+                }
                 let rect = SensitiveShield.topLeftRect(
                     fromPDFBounds: bounds, pageBounds: pageBounds,
                     rotation: page.rotation)
@@ -217,9 +228,11 @@ enum PDFService {
             where lines.contains(where: { SensitiveShield.lineContains($0.text, value: value) }) {
                 presentPages.insert(index)
             }
-            // OCR fallback for present pages not placed exactly.
-            for index in presentPages.sorted()
-            where !hits.contains(where: { $0.pageIndex == index }) {
+            // OCR cross-check on every present page: text-layer boxes
+            // have dropped leading characters / landed on the label
+            // side for bidi lines, so union same-line OCR boxes with
+            // text boxes instead of trusting either alone.
+            for index in presentPages.sorted() {
                 guard index < linesByPage.count, index < images.count else { continue }
                 for line in linesByPage[index]
                 where SensitiveShield.lineContains(line.text, value: value) {
@@ -238,8 +251,14 @@ enum PDFService {
             var kept: [LocatedRect] = []
             for page in Set(hits.map(\.pageIndex)).sorted() {
                 let rects = hits.filter { $0.pageIndex == page }.map(\.rect)
-                kept += SensitiveShield.dedupedRects(rects)
-                    .map { LocatedRect(pageIndex: page, rect: $0) }
+                var merged: [CGRect] = []
+                for r in SensitiveShield.dedupedRects(rects) {
+                    if let i = merged.firstIndex(where: {
+                        abs($0.midY - r.midY) <= max($0.height, r.height)
+                            && $0.intersects(r.insetBy(dx: -0.02, dy: 0))
+                    }) { merged[i] = merged[i].union(r) } else { merged.append(r) }
+                }
+                kept += merged.map { LocatedRect(pageIndex: page, rect: $0) }
             }
             located[value] = kept
         }
