@@ -277,7 +277,7 @@ enum SensitiveShield {
             (.nationalAddress, ["national address", "short address", "national short address", "العنوان الوطني", "العنوان المختصر", "العنوان الوطني المختصر", "رمز العنوان الوطني"],
              #"[A-Za-z]{4}[0-9]{4}|[A-Za-z]{4}[ \\-]?[0-9]{4}|[A-Za-z]{4}[٠-٩]{4}"#),
             (.residentialAddress, ["residential address", "home address", "mailing address", "street address", "عنوان السكن", "عنوان سكن", "عنوان المنزل", "العنوان السكني", "عنوان الإقامة"],
-             #"[^\\x1F\\r\\n]{4,100}"#),
+             #"[\x1F\r\n]{4,100}"#),
             (.commercialRegister, ["commercial register", "commercial registration", "cr number", "cr",
                                    "السجل التجاري", "رقم السجل"],
              #"(?<![0-9٠-٩])[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}(?![0-9٠-٩])"#),
