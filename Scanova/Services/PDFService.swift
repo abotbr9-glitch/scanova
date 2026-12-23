@@ -212,7 +212,7 @@ enum PDFService {
             linesByPage.append(await OCRService.recognizeLines(image: image))
         }
         let rowGroupsByPage = linesByPage.map { lines in
-            SensitiveShield.groupedOCRRows(rects: lines.map(\\.rect))
+            SensitiveShield.groupedOCRRows(rects: lines.map(\.rect))
         }
         let pageTexts: [String] = {
             guard let doc = PDFDocument(data: data) else { return [] }
@@ -613,13 +613,13 @@ enum PDFService {
         var pages: [String] = []
         for image in pageImages(from: data, maxDimension: 2000) {
             let lines = await OCRService.recognizeLines(image: image)
-            let rows = SensitiveShield.groupedOCRRows(rects: lines.map(\\.rect))
+            let rows = SensitiveShield.groupedOCRRows(rects: lines.map(\.rect))
             let text = rows.map { indices in
                 indices.map { lines[$0].text }.joined(separator: " ")
-            }.joined(separator: "\\n")
+            }.joined(separator: "\n")
             pages.append(text)
         }
-        return pages.joined(separator: "\\n")
+        return pages.joined(separator: "\n")
     }
 
     static func ocrText(of data: Data) async -> String {
