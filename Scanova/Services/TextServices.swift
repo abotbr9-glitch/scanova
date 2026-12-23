@@ -456,6 +456,19 @@ enum SensitiveShield {
         return r
     }
 
+    /// Map a normalized top-left rect into an aspect-fit container.
+    /// Preview and export share this math so a box seen in preview
+    /// lands on the same pixels after saving.
+    static func aspectFitRect(normalized r: CGRect, imageSize: CGSize,
+                              container: CGSize) -> CGRect {
+        let scale = min(container.width / imageSize.width,
+                        container.height / imageSize.height)
+        let w = imageSize.width * scale, h = imageSize.height * scale
+        let ox = (container.width - w) / 2, oy = (container.height - h) / 2
+        return CGRect(x: ox + r.minX * w, y: oy + r.minY * h,
+                      width: r.width * w, height: r.height * h)
+    }
+
     /// Grow a block slightly so no glyph edge peeks out; clamp to page.
     static func padded(_ rect: CGRect) -> CGRect {
         // Small padding only: the block must stay the size of the value.
