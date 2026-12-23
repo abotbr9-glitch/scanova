@@ -506,4 +506,18 @@ final class ShieldEditStateTests: XCTestCase {
         XCTAssertLessThan(r.minX, suffix.minX)
         XCTAssertGreaterThan(r.maxX, suffix.maxX)
     }
+
+    func testPreviewRectMatchesExportMapping() {
+        // A4 page image in a wide 300pt-high preview: box must sit on
+        // the value (centered page), not pushed to the right edge.
+        let r = SensitiveShield.aspectFitRect(
+            normalized: CGRect(x: 0.2, y: 0.1, width: 0.3, height: 0.02),
+            imageSize: CGSize(width: 595, height: 842),
+            container: CGSize(width: 360, height: 300))
+        let pageW = 595.0 * (300.0 / 842.0)
+        XCTAssertEqual(r.minX, (360 - pageW) / 2 + 0.2 * pageW, accuracy: 0.001)
+        XCTAssertEqual(r.minY, 30, accuracy: 0.001)
+        XCTAssertEqual(r.width, 0.3 * pageW, accuracy: 0.001)
+        XCTAssertLessThan(r.maxX, 360)
+    }
 }
