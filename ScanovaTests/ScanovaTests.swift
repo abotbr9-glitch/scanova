@@ -173,6 +173,15 @@ final class SensitiveShieldTests: XCTestCase {
         XCTAssertTrue(hasKind(.nationalAddress, in: input))
     }
 
+    func testResidentialAddressIsCapturedFromItsOwnTableCell() {
+        let row = "Residential Address:\\u{1F}123 Main Street, Riyadh"
+        let finding = SensitiveShield.detect(in: row).first { $0.kind == .residentialAddress }
+        XCTAssertEqual(finding?.text, "123 Main Street, Riyadh")
+        let arabicRow = "123 Main Street, Riyadh\\u{1F}عنوان السكن"
+        let arabicFinding = SensitiveShield.detect(in: arabicRow).first { $0.kind == .residentialAddress }
+        XCTAssertEqual(arabicFinding?.text, "123 Main Street, Riyadh")
+    }
+
     func testTableRowGroupingKeepsColumnsTogetherAndRowsSeparate() {
         let rects = [
             CGRect(x: 0.08, y: 0.10, width: 0.18, height: 0.02),
