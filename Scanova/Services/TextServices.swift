@@ -461,10 +461,10 @@ enum SensitiveShield {
         // Small padding only: the block must stay the size of the value.
         // (Generous vertical padding merged neighbouring lines into one
         // giant black column — the over-redaction users rejected.)
-        let dx = max(0.006, rect.width * 0.03)
+        let dx = max(0.0015, rect.width * 0.005)
         // Total height stays <= ~1.16x the value/line height, so a
         // block can never merge with the line above or below.
-        let dy = rect.height * 0.08
+        let dy = rect.height * 0.02
         let x = max(0, rect.minX - dx), y = max(0, rect.minY - dy)
         return CGRect(x: x, y: y,
                       width: min(1 - x, rect.width + dx * 2),
@@ -638,7 +638,7 @@ enum SensitiveShield {
     /// separating space but never its letters at this magnitude.
     static func expandedForCoverage(_ rect: CGRect, value: String) -> CGRect {
         let chars = CGFloat(max(1, value.count))
-        let minWidth = chars * rect.height * 0.68
+        let minWidth = chars * rect.height * 0.63
         var r = rect
         if r.width < minWidth {
             // Anchor the RIGHT edge: the dropped characters are the
