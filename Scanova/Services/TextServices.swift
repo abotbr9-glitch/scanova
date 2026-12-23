@@ -699,6 +699,48 @@ enum SensitiveShield {
             || haystack.contains(String(needle.suffix(6)))
     }
 
+    /// Findings that cover the same on-page value: identical normalized
+    /// text (any kind), or located rects overlapping substantially on
+    /// the same page (fragment vs full value). Transitive closure.
+    static func groupedFindingIDs(for target: SensitiveFinding,
+                                  findings: [SensitiveFinding],
+                                  located: [String: [PDFService.LocatedRect]]) -> [UUID] {
+        func rects(_ f: SensitiveFinding) -> [PDFService.LocatedRect] { located[f.text] ?? [] }
+        func linked(_ a: SensitiveFinding, _ b: SensitiveFinding) -> Bool {
+            if normalizedForMatch(a.text) == normalizedForMatch(b.text) { return true }
+            for ra in rects(a) { for rb in rects(b) where ra.pageIndex == rb.pageIndex {
+                let inter = ra.rect.intersection(rb.rect)
+                guard !inter.isNull, inter.width > 0, inter.height > 0 else { continue }
+                let minArea = min(ra.rect.width * ra.rect.height,
+                                  rb.rect.width * rb.rect.height)
+                if minArea > 0, inter.width * inter.height / minArea > 0.25 { return true }
+            } }
+            return false
+        }
+        var group: [SensitiveFinding] = [target]
+        var changed = true
+        while changed {
+            changed = false
+            for f in findings where !group.contains(where: { $0.id == f.id }) {
+                if group.contains(where: { linked($0, f) }) { group.append(f); changed = true }
+            }
+        }
+        return group.map(\.id)
+    }
+
+    // Link from a redacted copy back to its preserved original, stored
+    // in the copy's existing notes field (no model/schema change).
+    // The exported permanent copy itself stays irreversible; revealing
+    // only opens the separate original kept in the app.
+    static func originalMarker(_ id: UUID) -> String { "shield-original:\(id.uuidString)" }
+    static func originalID(fromNotes notes: String) -> UUID? {
+        for line in notes.components(separatedBy: .newlines)
+        where line.hasPrefix("shield-original:") {
+            return UUID(uuidString: String(line.dropFirst("shield-original:".count)))
+        }
+        return nil
+    }
+
     /// Replace selected findings in text with blocks (for text exports).
     static func redactedText(_ text: String, findings: [SensitiveFinding]) -> String {
         var result = text as NSString
@@ -727,6 +769,17 @@ struct ShieldEditState: Equatable {
     mutating func toggle(_ id: UUID) {
         checkpoint()
         if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
+    }
+    /// Toggle a whole group of findings together (same value detected
+    /// under several kinds / overlapping rects). Unchecking must remove
+    /// EVERY rect covering the value, otherwise a duplicate rect from
+    /// another finding keeps most of it covered and only a quarter
+    /// shows (user video, build 2612231912).
+    mutating func toggleGroup(_ ids: [UUID]) {
+        guard let first = ids.first else { return }
+        checkpoint()
+        if chosen.contains(first) { ids.forEach { chosen.remove($0) } }
+        else { ids.forEach { chosen.insert($0) } }
     }
     mutating func selectAll(_ ids: [UUID]) { checkpoint(); chosen = Set(ids) }
     mutating func clearAll() { checkpoint(); chosen = []; manual = [] }
