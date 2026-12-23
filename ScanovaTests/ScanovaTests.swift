@@ -542,6 +542,43 @@ final class ShieldEditStateTests: XCTestCase {
         state.toggleGroup(group)
         XCTAssertEqual(state.chosen, [a.id, b.id, c.id, d.id]) // fully covered again
     }
+    func testShortValueNeverMatchesInsideLabel() {
+        // Regression 2612240006: blood-type "O+" / CVV masked letters
+        // inside labels (National, Passport, Routing, Employee...).
+        XCTAssertFalse(SensitiveShield.lineContains("National ID: 1234567890", value: "O+"))
+        XCTAssertFalse(SensitiveShield.lineContains("Passport: X1234567", value: "123"))
+        XCTAssertTrue(SensitiveShield.lineContains("Blood Type: O+", value: "O+"))
+        XCTAssertTrue(SensitiveShield.lineContains("CVV: 123", value: "123"))
+        XCTAssertNil(SensitiveShield.proportionalRect(
+            lineRect: CGRect(x: 0.08, y: 0.1, width: 0.3, height: 0.021),
+            lineText: "National ID: 1234567890", value: "O+"))
+    }
+    func testArabicValueBeforeLabelDetected() {
+        // Regression 2612240006 Arabic leakage: RTL extraction stores
+        // value before label (medical/insurance/employee/student/salary).
+        let text = "998877 :الملف الطبي\n556677 :رقم التأمين\n445566 :الرقم الوظيفي\n778899 :الرقم الجامعي\n15000 :الراتب"
+        let found = SensitiveShield.detect(in: text)
+        for v in ["998877", "556677", "445566", "778899", "15000"] {
+            XCTAssertTrue(found.contains { $0.text == v }, "missing \(v)")
+        }
+    }
+    func testLabelDoesNotCaptureNextLineToken() {
+        // Covered value: label must not capture next line's first word
+        // (would false-reject the post-redaction OCR gate).
+        let found = SensitiveShield.detect(in: "Medical File:\nInsurance Policy: POL-556677")
+        XCTAssertFalse(found.contains { $0.kind == .medicalFile })
+        XCTAssertTrue(found.contains { $0.kind == .insurancePolicy })
+    }
+    func testLabelAnchoredRectExcludesLabel() {
+        let line = CGRect(x: 0.08, y: 0.1, width: 0.4, height: 0.021)
+        let en = SensitiveShield.labelAnchoredRect(
+            lineRect: line, lineText: "IBAN: SA0380000000608010167519", kind: .iban)!
+        XCTAssertGreaterThan(en.minX, line.minX + 0.03)
+        let ar = SensitiveShield.labelAnchoredRect(
+            lineRect: line, lineText: "الآيبان: 08010167519", kind: .iban)!
+        XCTAssertEqual(ar.minX, line.minX, accuracy: 0.001)
+        XCTAssertLessThan(ar.maxX, line.maxX)
+    }
     func testOriginalMarkerRoundTrip() {
         let id = UUID()
         XCTAssertEqual(SensitiveShield.originalID(
