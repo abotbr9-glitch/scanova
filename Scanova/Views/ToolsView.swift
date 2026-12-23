@@ -541,7 +541,7 @@ struct ShieldView: View {
             text = [text, layer, ocr].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 .joined(separator: "\n")
             findings = SensitiveShield.dedupedFindings(SensitiveShield.detect(in: text))
-            let result = await PDFService.locate(values: Array(Set(findings.map(\.text))), in: data)
+            let result = await PDFService.locate(findings: findings, in: data)
             located = result.located
             // Only pre-select values actually located on a page; unlocated
             // findings stay visible for manual review, never auto-claimed safe.
@@ -562,19 +562,20 @@ struct ShieldView: View {
         working = true
         Task {
             defer { working = false }
-            var overlays: [PDFService.Overlay] = []
+            var rects: [PDFService.LocatedRect] = []
             for value in values {
                 guard let hits = located[value], !hits.isEmpty else {
                     message = l.s("قيمة محددة بلا موضع دقيق، فلم تُحفظ نسخة حتى لا تبقى مكشوفة.",
                                   "A selected value has no precise location, so no copy was saved rather than leave it exposed.")
                     return
                 }
-                overlays += hits.map { .init(pageIndex: $0.pageIndex,
-                    rect: SensitiveShield.expandedForCoverage($0.rect, value: value), kind: .redaction) }
+                rects += hits.map { .init(pageIndex: $0.pageIndex,
+                    rect: SensitiveShield.expandedForCoverage($0.rect, value: value)) }
             }
-            overlays += edit.manual.map { .init(pageIndex: $0.pageIndex, rect: $0.rect, kind: .redaction) }
-            guard let out = PDFService.flatten(pdf: data, overlays: overlays),
-                  PDFService.verifyRedacted(out, original: data, values: values) else {
+            rects += edit.manual
+            guard let out = PDFService.redactPermanent(pdf: data, rects: rects),
+                  await PDFService.verifyRedactedOCR(out, original: data,
+                                                     values: values, rects: rects) else {
                 message = l.s("فشل التحقق من النسخة المحجوبة، فلم تُحفظ.", "Verification of the redacted copy failed, so it was not saved.")
                 return
             }
