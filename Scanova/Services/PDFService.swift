@@ -367,8 +367,7 @@ enum PDFService {
                                   rects: [LocatedRect]) async -> Bool {
         guard verifyRedacted(out, original: original, values: values) else { return false }
         let ocr = await ocrText(of: out)
-        for value in values
-        where SensitiveShield.normalizedForMatch(value).count >= 4 {
+        for value in values {
             if SensitiveShield.lineContains(ocr, value: value) { return false }
         }
         let refound = SensitiveShield.detect(in: ocr)
@@ -409,8 +408,8 @@ enum PDFService {
             let normalized = SensitiveShield.normalizedForMatch(text)
             for value in values {
                 let needle = SensitiveShield.normalizedForMatch(value)
-                guard needle.count >= 3 else { continue }
-                if normalized.contains(needle)
+                let exact = SensitiveShield.lineContains(text, value: value)
+                if exact || (needle.count >= 3 && normalized.contains(needle))
                     || (needle.count > 6
                         && (normalized.contains(String(needle.prefix(6)))
                             || normalized.contains(String(needle.suffix(6))))) {
@@ -477,7 +476,7 @@ enum PDFService {
                 let lineNorm = SensitiveShield.normalizedForMatch(line.text)
                 for value in values {
                     let needle = SensitiveShield.normalizedForMatch(value)
-                    guard needle.count >= 3 else { continue }
+                    guard !needle.isEmpty else { continue }
                     let exact = SensitiveShield.lineContains(line.text, value: value)
                     let fragment = needle.count > 6
                         && (lineNorm.contains(String(needle.prefix(6)))
@@ -536,8 +535,8 @@ enum PDFService {
             let norm = SensitiveShield.normalizedForMatch(text)
             for value in values {
                 let needle = SensitiveShield.normalizedForMatch(value)
-                guard needle.count >= 3 else { continue }
-                if norm.contains(needle)
+                let exact = SensitiveShield.lineContains(text, value: value)
+                if exact || (needle.count >= 3 && norm.contains(needle))
                     || (needle.count > 6
                         && (norm.contains(String(needle.prefix(6)))
                             || norm.contains(String(needle.suffix(6))))) {
