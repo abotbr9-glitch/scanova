@@ -119,6 +119,15 @@ final class DocumentStore: ObservableObject {
         update(copy.id) { $0.category = doc.category }
     }
 
+    /// Set category AND move into the matching folder, so the file actually
+    /// appears under that category chip (تعليم/عمل/شخصي…).
+    func setCategory(_ id: UUID, _ category: String) {
+        if !folders.contains(where: { $0.name == category }) {
+            folders.append(DocFolder(name: category))
+        }
+        let folderID = folders.first { $0.name == category }?.id
+        update(id) { $0.category = category; $0.folderID = folderID }
+    }
     func trash(_ ids: Set<UUID>) { for id in ids { update(id) { $0.isTrashed = true } } }
     func restore(_ ids: Set<UUID>) { for id in ids { update(id) { $0.isTrashed = false } } }
     func deletePermanently(_ ids: Set<UUID>) {
