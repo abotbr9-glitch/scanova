@@ -235,9 +235,9 @@ enum SensitiveShield {
     ///    invoice dates, totals and quantities are not redacted.
     /// 2. Standalone strong patterns, validated where a checksum exists
     ///    (card Luhn, SSN ranges, VIN check digit, phone digit count).
-    static func detect(in text: String) -> [SensitiveFinding] {
+    static let labeledPatterns: [(SensitiveKind, [String], String)] = {
         let token = #"[A-Za-z0-9][A-Za-z0-9\-]{2,30}"#
-        let labeled: [(SensitiveKind, [String], String)] = [
+        return [
             (.secret, ["password", "passcode", "pin code", "pin", "otp", "one[- ]time (?:code|password)",
                        "api key", "secret key", "كلمة المرور", "كلمه المرور", "الرقم السري", "رمز التحقق", "رمز الدخول"],
              #"\S{4,64}"#),
@@ -286,10 +286,10 @@ enum SensitiveShield {
                           "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "الضريبي"],
              #"[0-9](?:[ \-]?[0-9]){8,16}"#),
             (.medicalFile, ["patient file", "medical file", "patient id", "medical record",
-                            "file number", "الملف الطبي", "رقم الملف", "رقم ملف المريض"],
+                            "file number", "الملف الطبي", "ملف طبي", "رقم الملف", "رقم ملف المريض"],
              token),
             (.insurancePolicy, ["insurance policy", "policy number", "insurance number",
-                                "member id", "بوليصة التأمين", "رقم التأمين", "رقم البوليصة", "التأمين"],
+                                "member id", "بوليصة التأمين", "رقم التأمين", "رقم البوليصة", "التأمين", "تأمين"],
              token),
             (.vin, ["vin", "vehicle identification", "chassis", "رقم الهيكل", "الهيكل"],
              #"[A-Za-z0-9]{11,17}"#),
@@ -297,13 +297,13 @@ enum SensitiveShield {
                       "لوحة المركبة", "رقم اللوحة", "اللوحة"],
              #"(?:[A-Za-z]{1,4}|[؀-ۿ]{1,4})[ ]?[0-9٠-٩]{1,4}"#),
             (.employeeId, ["employee id", "employee number", "staff id",
-                           "الرقم الوظيفي", "رقم الموظف"],
+                           "الرقم الوظيفي", "رقم وظيفي", "رقم الموظف"],
              token),
             (.studentId, ["student id", "student number", "university id",
-                          "الرقم الجامعي", "رقم الطالب"],
+                          "الرقم الجامعي", "رقم جامعي", "رقم الطالب"],
              token),
             (.financial, ["salary", "income", "account balance", "balance", "credit limit",
-                          "الراتب", "الدخل", "رصيد الحساب", "الرصيد"],
+                          "الراتب", "راتب", "الدخل", "رصيد الحساب", "الرصيد"],
              #"[0-9](?:[,.]?[0-9]){2,}(?:\s?(?:SAR|USD|EUR|ر\.س|ريال|\$|€))?"#),
             (.companyId, ["lei", "duns", "company registration", "registration number",
                           "trade license", "رقم المنشأة", "رقم الشركة", "رخصة تجارية"],
@@ -322,6 +322,10 @@ enum SensitiveShield {
             (.email, ["email", "e-mail", "البريد الإلكتروني", "البريد الالكتروني", "الإيميل", "الايميل"],
              #"[\w.+-]+@[\w-]+\.[\w.]+"#),
         ]
+    }()
+
+    static func detect(in text: String) -> [SensitiveFinding] {
+        let labeled = labeledPatterns
         let standalone: [(SensitiveKind, String)] = [
             (.email, #"[\w.+-]+@[\w-]+\.[\w.]+"#),
             (.iban, #"\b[A-Z]{2}[0-9]{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b"#),
@@ -354,11 +358,23 @@ enum SensitiveShield {
             findings.append(SensitiveFinding(kind: kind, text: value, range: r))
         }
         for (kind, labels, value) in labeled {
-            let pattern = "(?i)(?<![A-Za-z])(?:\(labels.joined(separator: "|")))(?![A-Za-z])"
-                + #"\s*(?:no\.?|number|#|رقم)?\s*[:：\-]?\s*("# + value + ")"
-            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
-            for m in re.matches(in: text, range: full) where m.numberOfRanges > 1 {
-                add(kind, m.range(at: 1), strict: false)
+            let labelAlt = labels.joined(separator: "|")
+            // Label and value must share one line ([ \t], never \n):
+            // a covered value must not let the label capture the next
+            // line's first token, and vice versa.
+            let patterns = [
+                "(?i)(?<![A-Za-z])(?:\(labelAlt))(?![A-Za-z])"
+                    + #"[ \t]*(?:no\.?|number|#|رقم)?[ \t]*[:：\-]?[ \t]*("# + value + ")",
+                // RTL extraction order: value stored before its label
+                // (e.g. "15000 :الراتب", "998877 :الملف الطبي").
+                "(?i)(?<![A-Za-z0-9])(" + value + ")"
+                    + #"[ \t]*[:：\-]?[ \t]*(?:\(labelAlt))(?![A-Za-z])"#,
+            ]
+            for pattern in patterns {
+                guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
+                for m in re.matches(in: text, range: full) where m.numberOfRanges > 1 {
+                    add(kind, m.range(at: 1), strict: false)
+                }
             }
         }
         for (kind, pattern) in standalone {
@@ -530,79 +546,108 @@ enum SensitiveShield {
         return kept
     }
 
-    /// Range of `value` inside `line`, tolerant of spacing/punctuation
-    /// and Arabic-Indic digits, mapped back to the line's own indices.
+    /// Range of `value` inside `line` as a WHOLE token: neighbours
+    /// must be non-alphanumeric. Substring/fragment matching is
+    /// forbidden — it masked letters inside labels ("o" of blood
+    /// type inside "National", CVV digits inside longer numbers).
     static func range(of value: String, in line: String) -> Range<String.Index>? {
-        if let r = line.range(of: value, options: .caseInsensitive) { return r }
-        // Normalized search with an index map.
+        if let r = line.range(of: value, options: .caseInsensitive),
+           hasTokenBoundaries(line, r) { return r }
         var normalized = ""
         var map: [String.Index] = []
         for index in line.indices {
-            let ch = line[index]
-            let n = normalizedForMatch(String(ch))
+            let n = normalizedForMatch(String(line[index]))
             normalized += n
             for _ in n { map.append(index) }
         }
         let needle = normalizedForMatch(value)
-        guard !needle.isEmpty, let hit = normalized.range(of: needle) else {
-            // Fragment fallback (broken bidi text): first/last 6 chars.
-            guard needle.count >= 8 else { return nil }
-            for frag in [String(needle.prefix(6)), String(needle.suffix(6))] {
-                if let h = normalized.range(of: frag) {
-                    return map[normalized.distance(from: normalized.startIndex, to: h.lowerBound)]
-                        ..< line.index(after: map[normalized.distance(from: normalized.startIndex, to: h.upperBound) - 1])
-                }
-            }
-            return nil
+        guard !needle.isEmpty else { return nil }
+        var from = normalized.startIndex
+        while let hit = normalized.range(of: needle, range: from..<normalized.endIndex) {
+            let start = normalized.distance(from: normalized.startIndex, to: hit.lowerBound)
+            let end = normalized.distance(from: normalized.startIndex, to: hit.upperBound)
+            let r = map[start] ..< line.index(after: map[end - 1])
+            if hasTokenBoundaries(line, r) { return r }
+            from = normalized.index(after: hit.lowerBound)
         }
-        let start = normalized.distance(from: normalized.startIndex, to: hit.lowerBound)
-        let end = normalized.distance(from: normalized.startIndex, to: hit.upperBound)
-        return map[start] ..< line.index(after: map[end - 1])
+        return nil
+    }
+
+    private static func hasTokenBoundaries(_ line: String,
+                                           _ r: Range<String.Index>) -> Bool {
+        func isAlnum(_ i: String.Index) -> Bool {
+            !normalizedForMatch(String(line[i])).isEmpty
+        }
+        if r.lowerBound > line.startIndex,
+           isAlnum(line.index(before: r.lowerBound)) { return false }
+        if r.upperBound < line.endIndex, isAlnum(r.upperBound) { return false }
+        return true
+    }
+
+    /// Label-anchored segment of a line: the part that is NOT the
+    /// label. LTR: value right of label. RTL (Arabic label): value
+    /// left of label. Used only when the exact value cannot be read
+    /// on that line (bidi layer dropped Latin letters) but its label
+    /// and a digit fragment prove the value is there.
+    static func labelAnchoredRect(lineRect: CGRect, lineText: String,
+                                  kind: SensitiveKind) -> CGRect? {
+        let labels = labeledPatterns.filter { $0.0 == kind }.flatMap(\.1)
+        guard !labels.isEmpty else { return nil }
+        let pattern = "(?i)(?<![A-Za-z])(?:\(labels.joined(separator: "|")))(?![A-Za-z])"
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = lineText as NSString
+        guard let m = re.firstMatch(in: lineText,
+                                    range: NSRange(location: 0, length: ns.length))
+        else { return nil }
+        let total = CGFloat(max(1, ns.length))
+        let labelStart = CGFloat(m.range.location) / total
+        let labelEnd = CGFloat(m.range.location + m.range.length) / total
+        let isRTL = lineText.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
+        // Segment width = line minus label and separator, capped to
+        // the non-label side; never overlaps the label's segment.
+        if isRTL {
+            let width = min(max(0.05, 1 - (labelEnd - labelStart) - 0.04), 0.85)
+            return CGRect(x: lineRect.minX, y: lineRect.minY,
+                          width: min(width * lineRect.width, lineRect.width),
+                          height: lineRect.height)
+        }
+        let start = min(labelEnd + 0.02, 0.95)
+        return CGRect(x: lineRect.minX + start * lineRect.width, y: lineRect.minY,
+                      width: max(0.02, (1 - start)) * lineRect.width,
+                      height: lineRect.height)
+    }
+
+    static func lineHasLabel(_ line: String, kind: SensitiveKind) -> Bool {
+        labelAnchoredRect(lineRect: CGRect(x: 0, y: 0, width: 1, height: 0.02),
+                          lineText: line, kind: kind) != nil
     }
 
     /// Character-proportional estimate of the value's segment of its
-    /// line. Arabic/RTL lines run right-to-left visually, so the
-    /// segment is mirrored. Height is exactly the line height.
+    /// line, whole-token occurrence only. Arabic/RTL lines run
+    /// right-to-left visually, so the segment is mirrored.
     static func proportionalRect(lineRect: CGRect, lineText: String,
                                  value: String) -> CGRect? {
+        guard let r = range(of: value, in: lineText) else { return nil }
         let lineNorm = normalizedForMatch(lineText)
         let needle = normalizedForMatch(value)
         guard !lineNorm.isEmpty, !needle.isEmpty else { return nil }
-        var startFrac: CGFloat
-        var widthFrac: CGFloat
-        if let hit = lineNorm.range(of: needle) {
-            startFrac = CGFloat(lineNorm.distance(from: lineNorm.startIndex, to: hit.lowerBound))
-                / CGFloat(lineNorm.count)
-            widthFrac = CGFloat(needle.count) / CGFloat(lineNorm.count)
-        } else if needle.count >= 8,
-                  let hit = lineNorm.range(of: String(needle.prefix(6)))
-                    ?? lineNorm.range(of: String(needle.suffix(6))) {
-            // Only a fragment is on the line: centre the full estimated
-            // width on the fragment.
-            let fragStart = CGFloat(lineNorm.distance(from: lineNorm.startIndex, to: hit.lowerBound))
-                / CGFloat(lineNorm.count)
-            widthFrac = CGFloat(needle.count) / CGFloat(lineNorm.count)
-            startFrac = fragStart + (CGFloat(6) / CGFloat(lineNorm.count) - widthFrac) / 2
-        } else { return nil }
+        // Character fractions from the original line indices.
+        let total = CGFloat(max(1, lineText.count))
+        let startFrac = CGFloat(lineText.distance(from: lineText.startIndex,
+                                                  to: r.lowerBound)) / total
+        var widthFrac = CGFloat(lineText.distance(from: r.lowerBound,
+                                                  to: r.upperBound)) / total
         widthFrac = min(widthFrac, 1)
-        startFrac = min(max(startFrac, 0), 1 - widthFrac)
+        let start = min(max(startFrac, 0), 1 - widthFrac)
         let isRTL = lineText.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
         var x = isRTL
-            ? lineRect.maxX - (startFrac + widthFrac) * lineRect.width
-            : lineRect.minX + startFrac * lineRect.width
-        // Character-count proportion can understate the value's
-        // width (digits are wider than average label letters).
-        // Expand to a minimum plausible width, anchored at the
-        // label side so expansion grows away from the label.
+            ? lineRect.maxX - (start + widthFrac) * lineRect.width
+            : lineRect.minX + start * lineRect.width
         let minWidth = CGFloat(value.count) * lineRect.height * 0.5
         var width = max(widthFrac * lineRect.width, minWidth)
         width = min(width, lineRect.width)
         if isRTL { x = x + widthFrac * lineRect.width - width }
         x = min(max(x, lineRect.minX), lineRect.maxX - width)
-        // A Vision observation can span several lines; its height is
-        // NOT one line height. Cap to a single estimated line and
-        // place it on the row the value's character offset implies,
-        // so the block never covers neighbouring lines.
         let singleLine: CGFloat = 0.028
         guard lineRect.height > singleLine * 1.6 else {
             return CGRect(x: x, y: lineRect.minY,
@@ -610,8 +655,7 @@ enum SensitiveShield {
         }
         let rows = max(1, (lineRect.height / singleLine).rounded())
         let rowHeight = lineRect.height / rows
-        let charFrac = startFrac
-        let row = min(rows - 1, (charFrac * rows).rounded(.down))
+        let row = min(rows - 1, (start * rows).rounded(.down))
         return CGRect(x: x, y: lineRect.minY + row * rowHeight,
                       width: width, height: rowHeight)
     }
@@ -654,12 +698,9 @@ enum SensitiveShield {
         let minWidth = chars * rect.height * 0.63
         var r = rect
         if r.width < minWidth {
-            // Anchor the RIGHT edge: the dropped characters are the
-            // leading ones (left side for Latin/digit values, also
-            // when embedded in an Arabic line), the suffix box's
-            // right edge is where the value really ends. Symmetric
-            // expansion left the prefix visible in simulation.
-            r = CGRect(x: r.maxX - minWidth, y: r.minY,
+            // Symmetric: right-anchoring grew the box leftwards into
+            // the label on LTR lines (labels masked in 2612240006).
+            r = CGRect(x: r.midX - minWidth / 2, y: r.minY,
                        width: minWidth, height: r.height)
         }
         return padded(r)
@@ -682,9 +723,7 @@ enum SensitiveShield {
     }
 
     static func lineContains(_ line: String, value: String) -> Bool {
-        let needle = normalizedForMatch(value)
-        guard !needle.isEmpty else { return false }
-        return normalizedForMatch(line).contains(needle)
+        range(of: value, in: line) != nil
     }
 
     /// True when the line contains a substantial fragment of the value
