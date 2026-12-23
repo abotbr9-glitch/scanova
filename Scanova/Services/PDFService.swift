@@ -232,7 +232,6 @@ enum PDFService {
                 }
             }
             // Label lines prove presence even when bidi dropped letters.
-            var labelLines: [Int: [OCRService.RecognizedLine]] = [:]
             for (index, lines) in linesByPage.enumerated() {
                 for line in lines {
                     let hasLabel = kinds.contains {
@@ -242,16 +241,15 @@ enum PDFService {
                     if hasValue && (!isShort || hasLabel) {
                         presentPages.insert(index)
                     }
-                    if hasLabel && (hasValue || hasFragment || isShort) {
-                        labelLines[index, default: []].append(line)
-                        if hasFragment { presentPages.insert(index) }
+                    if hasLabel && (hasValue || hasFragment || isShort),
+                       hasFragment {
+                        presentPages.insert(index)
                     }
                 }
             }
             for index in presentPages.sorted()
             where !hits.contains(where: { $0.pageIndex == index }) {
                 guard index < linesByPage.count, index < images.count else { continue }
-                var placed = false
                 for line in linesByPage[index]
                 where SensitiveShield.lineContains(line.text, value: value)
                     && (!isShort || kinds.contains {
@@ -260,16 +258,12 @@ enum PDFService {
                         of: value, in: line, image: images[index])
                         ?? OCRService.rect(of: value, in: line) {
                         hits.append(LocatedRect(pageIndex: index, rect: rect))
-                        placed = true
                     }
                 }
-                if !placed {
-                    // A label plus a partial OCR match proves that a value
-                    // may be present, but not its full position. Do not
-                    // guess the non-label half of a bidirectional line:
-                    // uncertain values remain missing and block saving
-                    // until the user places a manual redaction box.
-                }
+                // A label plus only a partial OCR match proves that a
+                // value may be present, but not its full position. Such
+                // values remain missing and block saving until manually
+                // placed; never guess a non-label segment on a bidi line.
             }
             // Cross-check short/medium values (OTP, password, medical
             // file, IDs) against OCR label lines even when the text
