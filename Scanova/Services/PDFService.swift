@@ -281,6 +281,30 @@ enum PDFService {
                     }
                 }
             }
+            // Cross-check short/medium values (OTP, password, medical
+            // file, IDs) against OCR label lines even when the text
+            // layer produced a hit: a misplaced text-layer box left
+            // OTP 456789 fully exposed in build 2612240118 while a
+            // stray box sat on the Password label. The OCR box is
+            // added as its own rect; dedupedRects drops it only if
+            // it truly duplicates the text box.
+            if needle.count <= 12 {
+                for (index, lines) in linesByPage.enumerated()
+                where index < images.count {
+                    for line in lines
+                    where SensitiveShield.lineContains(line.text, value: value)
+                        && kinds.contains(where: {
+                            SensitiveShield.lineHasLabel(line.text, kind: $0) }) {
+                        if let rect = await OCRService.croppedRect(
+                            of: value, in: line, image: images[index])
+                            ?? OCRService.rect(of: value, in: line),
+                           SensitiveShield.isPlausible(rect, value: value) {
+                            hits.append(LocatedRect(pageIndex: index, rect: rect))
+                            presentPages.insert(index)
+                        }
+                    }
+                }
+            }
             let placedPages = Set(hits.map(\.pageIndex))
             guard !hits.isEmpty, presentPages.isSubset(of: placedPages) else {
                 missing.append(value); continue
@@ -391,6 +415,160 @@ enum PDFService {
             if SensitiveShield.normalizedForMatch(text).count > 2 { return false }
         }
         return true
+    }
+
+    // MARK: Verification repair loop
+    // Verification is not a dead-end rejection: if post-redaction
+    // OCR can still read a selected value, a box is added/expanded
+    // over exactly where OCR read it, the copy is re-rendered and
+    // re-verified, bounded iterations. Only a copy still leaking
+    // after repair is rejected (build 2612240118 rejected with OTP
+    // exposed instead of covering it and saving).
+
+    /// Map an A4-output-page fraction back to original-page
+    /// normalized coordinates (inverse of redactPermanent's
+    /// aspect-fit placement).
+    static func originalRect(fromOutput frac: CGRect, pageIndex: Int,
+                             original: Data) -> CGRect {
+        guard let bounds = PDFDocument(data: original)?
+                .page(at: pageIndex)?.bounds(for: .mediaBox),
+              bounds.width > 0, bounds.height > 0 else { return frac }
+        let scale = min(a4.width / bounds.width, a4.height / bounds.height)
+        let dw = bounds.width * scale / a4.width
+        let dh = bounds.height * scale / a4.height
+        guard dw > 0, dh > 0 else { return frac }
+        return CGRect(x: (frac.minX - (1 - dw) / 2) / dw,
+                      y: (frac.minY - (1 - dh) / 2) / dh,
+                      width: frac.width / dw, height: frac.height / dh)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    /// Grow a repair box deterministically: wider/taller than the
+    /// readable glyphs OCR found, more on each repair round.
+    static func repairExpanded(_ rect: CGRect, value: String,
+                               round: Int) -> CGRect {
+        let grow = 1 + 0.35 * CGFloat(round + 1)
+        let h = min(0.09, rect.height * (1.5 + 0.4 * CGFloat(round)))
+        let w = min(0.95, max(rect.width * grow,
+                              CGFloat(value.count) * rect.height * 0.72 * grow))
+        let r = CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2,
+                       width: w, height: h)
+        let x = max(0, min(r.minX, 1 - w)), y = max(0, min(r.minY, 1 - h))
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    /// Repair rects for every selected value still readable in the
+    /// output, or nil on structural failure (page count / text
+    /// layer) which no box can repair. Empty = clean.
+    static func leakRepairRects(out: Data, original: Data,
+                                values: [String], rects: [LocatedRect],
+                                round: Int) async -> [LocatedRect]? {
+        guard verifyRedacted(out, original: original, values: values)
+        else { return nil }
+        var repairs: [LocatedRect] = []
+        let images = pageImages(from: out, maxDimension: 2000)
+        for (index, image) in images.enumerated() {
+            for line in await OCRService.recognizeLines(image: image) {
+                let lineNorm = SensitiveShield.normalizedForMatch(line.text)
+                for value in values {
+                    let needle = SensitiveShield.normalizedForMatch(value)
+                    guard needle.count >= 3 else { continue }
+                    let exact = SensitiveShield.lineContains(line.text, value: value)
+                    let fragment = needle.count > 6
+                        && (lineNorm.contains(String(needle.prefix(6)))
+                            || lineNorm.contains(String(needle.suffix(6))))
+                    let embedded = needle.count >= 6 && lineNorm.contains(needle)
+                    guard exact || fragment || embedded else { continue }
+                    // Segment OCR actually read: exact value segment,
+                    // else the readable fragment's segment, else the
+                    // non-label part of the line.
+                    var segment = exact
+                        ? OCRService.rect(of: value, in: line) : nil
+                    if segment == nil, fragment {
+                        let frag = lineNorm.contains(String(needle.prefix(6)))
+                            ? String(value.prefix(6)) : String(value.suffix(6))
+                        segment = SensitiveShield.proportionalRect(
+                            lineRect: line.rect, lineText: line.text, value: frag)
+                    }
+                    let outRect = segment ?? line.rect
+                    let orig = originalRect(fromOutput: outRect,
+                                            pageIndex: index, original: original)
+                    guard orig.width > 0, orig.height > 0 else { continue }
+                    repairs.append(LocatedRect(
+                        pageIndex: index,
+                        rect: repairExpanded(orig, value: value, round: round)))
+                }
+            }
+        }
+        // Inside a burned region, the selected value itself must be
+        // unreadable; label-edge letters are not value leakage and
+        // must not false-reject forever (2612240118).
+        let origDoc = PDFDocument(data: original)
+        for r in rects where r.pageIndex < images.count {
+            guard let cg = images[r.pageIndex].cgImage else { continue }
+            var frac = r.rect
+            if let bounds = origDoc?.page(at: r.pageIndex)?.bounds(for: .mediaBox),
+               bounds.width > 0, bounds.height > 0 {
+                let scale = min(a4.width / bounds.width, a4.height / bounds.height)
+                let dw = bounds.width * scale / a4.width
+                let dh = bounds.height * scale / a4.height
+                frac = CGRect(x: (1 - dw) / 2 + r.rect.minX * dw,
+                              y: (1 - dh) / 2 + r.rect.minY * dh,
+                              width: r.rect.width * dw,
+                              height: r.rect.height * dh)
+            }
+            let pixel = CGRect(x: frac.minX * CGFloat(cg.width),
+                               y: frac.minY * CGFloat(cg.height),
+                               width: frac.width * CGFloat(cg.width),
+                               height: frac.height * CGFloat(cg.height))
+            guard pixel.width > 8, pixel.height > 8,
+                  let crop = cg.cropping(to: pixel) else { continue }
+            let text = await OCRService.recognize(image: UIImage(cgImage: crop)).text
+            let norm = SensitiveShield.normalizedForMatch(text)
+            for value in values {
+                let needle = SensitiveShield.normalizedForMatch(value)
+                guard needle.count >= 3 else { continue }
+                if norm.contains(needle)
+                    || (needle.count > 6
+                        && (norm.contains(String(needle.prefix(6)))
+                            || norm.contains(String(needle.suffix(6))))) {
+                    repairs.append(LocatedRect(
+                        pageIndex: r.pageIndex,
+                        rect: repairExpanded(r.rect, value: value, round: round)))
+                }
+            }
+        }
+        // Dedupe near-identical repairs.
+        var kept: [LocatedRect] = []
+        for r in repairs where !kept.contains(where: {
+            $0.pageIndex == r.pageIndex
+                && abs($0.rect.minX - r.rect.minX) < 0.004
+                && abs($0.rect.minY - r.rect.minY) < 0.004
+                && abs($0.rect.width - r.rect.width) < 0.01 }) {
+            kept.append(r)
+        }
+        return kept
+    }
+
+    /// Redact, OCR-verify, repair any readable selected value by
+    /// adding/expanding its box, re-render and re-verify — up to
+    /// `maxRounds` repairs. Returns the clean copy, or nil only if
+    /// still leaking after repair / structurally invalid.
+    static func redactWithRepair(pdf: Data, values: [String],
+                                 rects: [LocatedRect],
+                                 maxRounds: Int = 4) async -> Data? {
+        var allRects = rects
+        for round in 0...maxRounds {
+            guard let out = redactPermanent(pdf: pdf, rects: allRects)
+            else { return nil }
+            guard let repairs = await leakRepairRects(
+                out: out, original: pdf, values: values,
+                rects: allRects, round: round) else { return nil }
+            if repairs.isEmpty { return out }
+            if round == maxRounds { return nil }
+            allRects += repairs
+        }
+        return nil
     }
 
     /// Verify a permanent-redaction export: same page count, no
