@@ -402,11 +402,21 @@ enum PDFService {
                                width: frac.width * CGFloat(cg.width),
                                height: frac.height * CGFloat(cg.height))
             let boundedPixel = pixel.integral.intersection(
-                CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+                CGRect(x: 0, y: 0, width: CGFloat(cg.width), height: CGFloat(cg.height)))
             guard boundedPixel.width > 8, boundedPixel.height > 8,
                   let crop = cg.cropping(to: boundedPixel) else { return false }
             let text = await OCRService.recognize(image: UIImage(cgImage: crop)).text
-            if SensitiveShield.normalizedForMatch(text).count > 2 { return false }
+            let normalized = SensitiveShield.normalizedForMatch(text)
+            for value in values {
+                let needle = SensitiveShield.normalizedForMatch(value)
+                guard needle.count >= 3 else { continue }
+                if normalized.contains(needle)
+                    || (needle.count > 6
+                        && (normalized.contains(String(needle.prefix(6)))
+                            || normalized.contains(String(needle.suffix(6))))) {
+                    return false
+                }
+            }
         }
         return true
     }
@@ -474,9 +484,9 @@ enum PDFService {
                             || lineNorm.contains(String(needle.suffix(6))))
                     let embedded = needle.count >= 6 && lineNorm.contains(needle)
                     guard exact || fragment || embedded else { continue }
-                    // Segment OCR actually read: exact value segment,
-                    // else the readable fragment's segment, else the
-                    // non-label part of the line.
+                    // Segment OCR actually read: exact value or a
+                    // measured partial substring. Never substitute a
+                    // whole line when the substring geometry is unknown.
                     var segment = exact
                         ? OCRService.rect(of: value, in: line) : nil
                     if segment == nil, fragment {
@@ -519,7 +529,7 @@ enum PDFService {
                                width: frac.width * CGFloat(cg.width),
                                height: frac.height * CGFloat(cg.height))
             let boundedPixel = pixel.integral.intersection(
-                CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+                CGRect(x: 0, y: 0, width: CGFloat(cg.width), height: CGFloat(cg.height)))
             guard boundedPixel.width > 8, boundedPixel.height > 8,
                   let crop = cg.cropping(to: boundedPixel) else { return nil }
             let text = await OCRService.recognize(image: UIImage(cgImage: crop)).text
