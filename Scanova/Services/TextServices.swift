@@ -373,7 +373,7 @@ enum SensitiveShield {
             // line's first token, and vice versa.
             let patterns = [
                 "(?i)(?<![A-Za-z])(?:\(labelAlt))(?![A-Za-z])"
-                    + #"[ \t]*(?:no\.?|number|#|رقم)?[ \t]*[:：\-]?[ \t]*("# + value + ")",
+                    + #"[ \t\x1F]*(?:no\.?|number|#|رقم)?[ \t\x1F]*[:：\-]?[ \t\x1F]*("# + value + ")",
                 // RTL extraction order: value stored before its label
                 // (e.g. "15000 :الراتب", "998877 :الملف الطبي").
                 "(?i)(?<![A-Za-z0-9])(" + value + ")"
