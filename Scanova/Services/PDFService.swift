@@ -253,7 +253,7 @@ enum PDFService {
             for (index, groups) in rowGroupsByPage.enumerated() where index < images.count {
                 for group in groups {
                     let rowLines = group.map { linesByPage[index][$0] }
-                    let rowText = rowLines.map(\\.text).joined(separator: " ")
+                    let rowText = rowLines.map(\.text).joined(separator: " ")
                     let hasLabel = kinds.contains { SensitiveShield.lineHasLabel(rowText, kind: $0) }
                     let hasValue = SensitiveShield.lineContains(rowText, value: value)
                     let hasFragment = SensitiveShield.lineContainsFragment(rowText, value: value)
