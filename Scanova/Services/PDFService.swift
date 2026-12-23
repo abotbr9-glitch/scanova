@@ -115,74 +115,82 @@ enum PDFService {
     }
 
     /// Every on-page occurrence of `value` in the PDF text layer,
-    /// with EXACT bounds: the selection bounds of that one hit, or
-    /// the union of the character bounds of that hit's own characters
-    /// on one line. Never expanded to the surrounding token, never
-    /// unioned across hits or lines — that produced blocks covering
-    /// labels and neighbouring lines.
+    /// with EXACT bounds: union of the character bounds of exactly
+    /// the value's own characters. The search runs on a normalized
+    /// (alphanumeric-only) stream with an index map back to the page
+    /// string, so spacing/punctuation/bidi storage order cannot
+    /// shift the box, and a boundary check (neighbours in the
+    /// original string must be non-alphanumeric) stops short values
+    /// matching inside longer ones (CVV "123" inside an ID number).
+    /// No findString/selection bounds, no token expansion, no union
+    /// across hits — those produced bars covering labels.
     static func textLocations(of value: String, in data: Data) -> [LocatedRect] {
         guard let doc = PDFDocument(data: data) else { return [] }
+        let needle = SensitiveShield.normalizedForMatch(value)
+        guard !needle.isEmpty else { return [] }
         var found: [LocatedRect] = []
-        for variant in searchVariants(of: value) {
-            for selection in doc.findString(variant, withOptions: [.caseInsensitive]) {
-                for page in selection.pages {
-                    let index = doc.index(for: page)
-                    guard index != NSNotFound else { continue }
-                    let pageBounds = page.bounds(for: .mediaBox)
-                    guard pageBounds.height > 0 else { continue }
-                    var bounds = selection.bounds(for: page)
-                    // Refine with this hit's own character bounds when
-                    // they are sane (single-line height): bidi values
-                    // can have selection bounds covering only part of
-                    // the value. Characters on other lines are ignored.
-                    if let pageText = page.string as NSString? {
-                        let hit = pageText.range(of: variant, options: .caseInsensitive)
-                        if hit.location != NSNotFound {
-                            var chars: [CGRect] = []
-                            for i in hit.location..<(hit.location + hit.length) {
-                                let cb = page.characterBounds(at: i)
-                                if cb.width > 0, cb.height > 0,
-                                   cb.height / pageBounds.height <= 0.06 {
-                                    chars.append(cb)
-                                }
-                            }
-                            if let first = chars.first {
-                                let sameLine = chars.filter {
-                                    abs($0.midY - first.midY) <= max(first.height, $0.height)
-                                }
-                                if !sameLine.isEmpty {
-                                    bounds = sameLine.dropFirst()
-                                        .reduce(first) { $0.union($1) }
-                                }
-                            }
-                        }
-                    }
-                    guard bounds.width > 0, bounds.height > 0,
-                          bounds.height / pageBounds.height <= 0.06,
-                          bounds.width / pageBounds.width <= 0.85 else { continue }
-                    let rect = SensitiveShield.capped(SensitiveShield.topLeftRect(
-                        fromPDFBounds: bounds, pageBounds: pageBounds,
-                        rotation: page.rotation))
-                    let located = LocatedRect(pageIndex: index, rect: rect)
-                    if !found.contains(where: {
-                        $0.pageIndex == located.pageIndex &&
-                        abs($0.rect.minX - rect.minX) < 0.002 &&
-                        abs($0.rect.minY - rect.minY) < 0.002
-                    }) { found.append(located) }
-                }
+        for index in 0..<doc.pageCount {
+            guard let page = doc.page(at: index), let text = page.string else { continue }
+            let pageBounds = page.bounds(for: .mediaBox)
+            guard pageBounds.width > 0, pageBounds.height > 0 else { continue }
+            let ns = text as NSString
+            // Normalized stream + map to original UTF-16 indices.
+            var stream = ""
+            var map: [Int] = []
+            for i in 0..<ns.length {
+                let ch = ns.substring(with: NSRange(location: i, length: 1))
+                let n = SensitiveShield.normalizedForMatch(ch)
+                stream += n
+                for _ in n { map.append(i) }
             }
-            if !found.isEmpty { break }
+            var searchFrom = stream.startIndex
+            while let hit = stream.range(of: needle, range: searchFrom..<stream.endIndex) {
+                let start = stream.distance(from: stream.startIndex, to: hit.lowerBound)
+                let end = stream.distance(from: stream.startIndex, to: hit.upperBound)
+                searchFrom = stream.index(after: hit.lowerBound)
+                let first = map[start], last = map[end - 1]
+                func isAlnum(_ i: Int) -> Bool {
+                    guard i >= 0, i < ns.length else { return false }
+                    let ch = ns.substring(with: NSRange(location: i, length: 1))
+                    return !SensitiveShield.normalizedForMatch(ch).isEmpty
+                }
+                guard !isAlnum(first - 1), !isAlnum(last + 1) else { continue }
+                var boxes: [CGRect] = []
+                for k in start..<end {
+                    let cb = page.characterBounds(at: map[k])
+                    if cb.width > 0, cb.height > 0,
+                       cb.height / pageBounds.height <= 0.06 { boxes.append(cb) }
+                }
+                guard let firstBox = boxes.first else { continue }
+                let sameLine = boxes.filter {
+                    abs($0.midY - firstBox.midY) <= max(firstBox.height, $0.height)
+                }
+                guard !sameLine.isEmpty else { continue }
+                let bounds = sameLine.dropFirst().reduce(firstBox) { $0.union($1) }
+                let rect = SensitiveShield.topLeftRect(
+                    fromPDFBounds: bounds, pageBounds: pageBounds,
+                    rotation: page.rotation)
+                guard SensitiveShield.isPlausible(rect, value: value) else { continue }
+                let located = LocatedRect(pageIndex: index, rect: rect)
+                if !found.contains(where: {
+                    $0.pageIndex == index &&
+                    abs($0.rect.minX - rect.minX) < 0.002 &&
+                    abs($0.rect.minY - rect.minY) < 0.002
+                }) { found.append(located) }
+            }
         }
         return found
     }
 
-    /// Locate every value, preferring EXACT PDF text-layer bounds.
-    /// OCR substring boxes are a fallback only for values the text
-    /// layer cannot place (scanned pages, broken bidi layers) —
-    /// mixing both sources let a huge OCR paragraph box win over
-    /// the exact box. Blocks stay the size of the value.
-    /// Values returned in `missing` could not be placed and must not be
-    /// silently left exposed.
+    /// Locate every value on EVERY page where it occurs, preferring
+    /// EXACT PDF character bounds. OCR is a fallback only for pages
+    /// the text layer cannot place (scanned pages, Latin letters
+    /// dropped from a bidi layer): the line region is cropped and
+    /// re-OCR'd so Vision sees one line and its substring box is
+    /// tight — a substring box from a multi-line observation is a
+    /// full-width strip covering the label. A value present on a
+    /// page but not placed there is `missing`, never silently left
+    /// exposed while another page was redacted.
     static func locate(values: [String], in data: Data) async
         -> (located: [String: [LocatedRect]], missing: [String]) {
         let images = pageImages(from: data, maxDimension: 2000)
@@ -190,31 +198,43 @@ enum PDFService {
         for image in images {
             linesByPage.append(await OCRService.recognizeLines(image: image))
         }
+        let pageTexts: [String] = {
+            guard let doc = PDFDocument(data: data) else { return [] }
+            return (0..<doc.pageCount).map { doc.page(at: $0)?.string ?? "" }
+        }()
         var located: [String: [LocatedRect]] = [:]
         var missing: [String] = []
         for value in values {
             var hits = textLocations(of: value, in: data)
-            // OCR fallback per page: a value placed exactly by the
-            // text layer on one page may still sit on another page
-            // whose layer is broken (Arabic IBAN/password), where
-            // only OCR can place it. Pages already placed exactly
-            // never get OCR boxes.
-            let exactPages = Set(hits.map(\.pageIndex))
-            if exactPages.count < linesByPage.count {
-                for (index, lines) in linesByPage.enumerated()
-                where !exactPages.contains(index) {
-                    for line in lines {
-                        if let rect = OCRService.rect(of: value, in: line) {
-                            hits.append(LocatedRect(pageIndex: index,
-                                                    rect: SensitiveShield.capped(rect)))
-                        }
+            let needle = SensitiveShield.normalizedForMatch(value)
+            // Pages where the value demonstrably occurs.
+            var presentPages = Set(hits.map(\.pageIndex))
+            for (index, text) in pageTexts.enumerated()
+            where SensitiveShield.normalizedForMatch(text).contains(needle) {
+                presentPages.insert(index)
+            }
+            for (index, lines) in linesByPage.enumerated()
+            where lines.contains(where: { SensitiveShield.lineContains($0.text, value: value) }) {
+                presentPages.insert(index)
+            }
+            // OCR fallback for present pages not placed exactly.
+            for index in presentPages.sorted()
+            where !hits.contains(where: { $0.pageIndex == index }) {
+                guard index < linesByPage.count, index < images.count else { continue }
+                for line in linesByPage[index]
+                where SensitiveShield.lineContains(line.text, value: value) {
+                    if let rect = await OCRService.croppedRect(
+                        of: value, in: line, image: images[index]) {
+                        hits.append(LocatedRect(pageIndex: index, rect: rect))
+                    } else if let rect = OCRService.rect(of: value, in: line) {
+                        hits.append(LocatedRect(pageIndex: index, rect: rect))
                     }
                 }
             }
-            guard !hits.isEmpty else { missing.append(value); continue }
-            // Keep tight per-occurrence blocks; never union sources
-            // into a wider block (that produced whole-line/page
-            // over-redaction). Near-duplicates of one occurrence drop.
+            let placedPages = Set(hits.map(\.pageIndex))
+            guard !hits.isEmpty, presentPages.isSubset(of: placedPages) else {
+                missing.append(value); continue
+            }
             var kept: [LocatedRect] = []
             for page in Set(hits.map(\.pageIndex)).sorted() {
                 let rects = hits.filter { $0.pageIndex == page }.map(\.rect)
