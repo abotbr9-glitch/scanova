@@ -695,7 +695,12 @@ enum SensitiveShield {
     /// separating space but never its letters at this magnitude.
     static func expandedForCoverage(_ rect: CGRect, value: String) -> CGRect {
         let chars = CGFloat(max(1, value.count))
-        let minWidth = chars * rect.height * 0.63
+        // 0.56, not 0.63: symmetric growth at 0.63 crept over the
+        // label (Password/Medical masked, build 2612240118). Any
+        // residual glyph leakage is caught and repaired by the
+        // post-redaction OCR repair loop, which expands only the
+        // leaking value's box.
+        let minWidth = chars * rect.height * 0.56
         var r = rect
         if r.width < minWidth {
             // Symmetric: right-anchoring grew the box leftwards into
