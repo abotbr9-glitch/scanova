@@ -488,4 +488,22 @@ final class ShieldEditStateTests: XCTestCase {
         XCTAssertFalse(PDFService.verifyRedacted(pdf, original: pdf,
                                                  values: ["SA0380000000608010167519"]))
     }
+
+    func testDedupedFindingsKeepCVVSSNOTPInsideOtherValues() {
+        // Regression 2612231715: CVV/OTP/SSN dropped because their
+        // digits occur inside password/ID values.
+        let text = "National ID: 1234567890\nCVV: 123\nSSN: 123-45-6789\nPassword: MySecret123\nOTP: 456789"
+        let kept = SensitiveShield.dedupedFindings(SensitiveShield.detect(in: text))
+        XCTAssertTrue(kept.contains { $0.kind == .cvv && $0.text == "123" })
+        XCTAssertTrue(kept.contains { $0.kind == .ssn })
+        XCTAssertTrue(kept.contains { $0.kind == .secret && $0.text == "456789" })
+    }
+    func testExpandedForCoverageCoversWholeValue() {
+        // Suffix-only box (prefix visible) expands to full width.
+        let suffix = CGRect(x: 0.24, y: 0.10, width: 0.07, height: 0.021)
+        let r = SensitiveShield.expandedForCoverage(suffix, value: "2345678901")
+        XCTAssertGreaterThanOrEqual(r.width, 10 * 0.021 * 0.62)
+        XCTAssertLessThan(r.minX, suffix.minX)
+        XCTAssertGreaterThan(r.maxX, suffix.maxX)
+    }
 }
