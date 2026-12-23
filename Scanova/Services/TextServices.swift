@@ -177,7 +177,7 @@ enum OCRService {
 enum SensitiveKind: String, CaseIterable {
     case email, phone, card, cardExpiry, cvv, iban, bankAccount, routing, swift
     case idNumber, iqama, passport, license, ssn, governmentId, dob, bloodType
-    case nationalAddress, commercialRegister, taxNumber
+    case nationalAddress, residentialAddress, commercialRegister, taxNumber
     case medicalFile, insurancePolicy, plate, vin, employeeId, studentId
     case secret, cryptoWallet, financial, companyId
     func title(_ l: L) -> String {
@@ -200,6 +200,7 @@ enum SensitiveKind: String, CaseIterable {
         case .dob: return l.s("تاريخ ميلاد", "Date of birth")
         case .bloodType: return l.s("فصيلة دم", "Blood type")
         case .nationalAddress: return l.s("عنوان وطني", "National address")
+        case .residentialAddress: return l.s("عنوان سكن", "Residential address")
         case .commercialRegister: return l.s("سجل تجاري", "Commercial register")
         case .taxNumber: return l.s("رقم ضريبي", "Tax/VAT number")
         case .medicalFile: return l.s("رقم ملف طبي", "Medical file")
@@ -275,6 +276,8 @@ enum SensitiveShield {
              #"[0-9٠-٩](?:[ \-]?[0-9٠-٩]){12,18}"#),
             (.nationalAddress, ["national address", "short address", "national short address", "العنوان الوطني", "العنوان المختصر", "العنوان الوطني المختصر", "رمز العنوان الوطني"],
              #"[A-Za-z]{4}[0-9]{4}|[A-Za-z]{4}[ \\-]?[0-9]{4}|[A-Za-z]{4}[٠-٩]{4}"#),
+            (.residentialAddress, ["residential address", "home address", "mailing address", "street address", "عنوان السكن", "عنوان سكن", "عنوان المنزل", "العنوان السكني", "عنوان الإقامة"],
+             #"[^\\x1F\\r\\n]{4,100}"#),
             (.commercialRegister, ["commercial register", "commercial registration", "cr number", "cr",
                                    "السجل التجاري", "رقم السجل"],
              #"(?<![0-9٠-٩])[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}(?![0-9٠-٩])"#),
@@ -374,7 +377,7 @@ enum SensitiveShield {
                 // RTL extraction order: value stored before its label
                 // (e.g. "15000 :الراتب", "998877 :الملف الطبي").
                 "(?i)(?<![A-Za-z0-9])(" + value + ")"
-                    + "[ \\t]*[:：\\-]?[ \\t]*(?:" + labelAlt + ")(?![A-Za-z])",
+                    + "[ \\t\\x1F]*[:：\\-]?[ \\t\\x1F]*(?:" + labelAlt + ")(?![A-Za-z])",
             ]
             for pattern in patterns {
                 guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
