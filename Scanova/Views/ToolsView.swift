@@ -102,15 +102,29 @@ struct ConvertView: View {
     @State private var message: String?
     @State private var textInput = ""
     @State private var textTitle = ""
+    @State private var selected: ScanDocument?
+    @State private var shareURLs: [URL] = []
+    @State private var showShare = false
 
     var body: some View {
         Form {
             Section(l.s("من مستند محفوظ", "From a saved document")) {
                 Button { pickDoc = true } label: {
-                    Label(l.s("اختر مستنداً للتحويل", "Choose a document"), systemImage: "doc") }
-                Text(l.s("PDF إلى صور JPG/PNG، أو PDF إلى نص. تُحفظ النتائج كمستندات جديدة أو تُشارك مباشرة.",
-                         "PDF to JPG/PNG images, or PDF to text. Results save as new documents or share directly."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    Label(selected?.title ?? l.s("اختر مستنداً للتحويل", "Choose a document"), systemImage: "doc") }
+                if let selected {
+                    Text(l.s("المستند المختار: \(selected.title)", "Selected: \(selected.title)"))
+                        .font(.headline)
+                    Button { convert(selected, format: .jpg) } label: {
+                        Label(l.s("تحويل إلى صور JPG", "Convert to JPG images"), systemImage: "photo") }
+                    Button { convert(selected, format: .png) } label: {
+                        Label(l.s("تحويل إلى صور PNG", "Convert to PNG images"), systemImage: "photo.on.rectangle") }
+                    Button { convert(selected, format: .text) } label: {
+                        Label(l.s("تحويل إلى نص", "Convert to text"), systemImage: "doc.text") }
+                } else {
+                    Text(l.s("اختر مستنداً أولاً، وبعدها تظهر أزرار التحويل هنا.",
+                             "Choose a document first, then the convert buttons appear here."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section(l.s("صور إلى PDF", "Images to PDF")) {
                 Button { pickImages = true } label: {
@@ -135,7 +149,7 @@ struct ConvertView: View {
         .navigationTitle(l.s("تحويل الملفات", "Convert Files"))
         .sheet(isPresented: $pickDoc) {
             DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { doc in
-                convert(doc)
+                selected = doc
             }
         }
         .sheet(isPresented: $pickImages) {
@@ -146,36 +160,51 @@ struct ConvertView: View {
                 }
             }
         }
+        .sheet(isPresented: $showShare) {
+            ActivityView(items: shareURLs)
+        }
         .alert(message ?? "", isPresented: Binding(get: { message != nil },
                set: { if !$0 { message = nil } })) { Button(l.s("حسناً", "OK")) { message = nil } }
     }
-    private func convert(_ doc: ScanDocument) {
-        guard let data = store.data(for: doc) else { return }
-        let images = PDFService.pageImages(from: data)
+    private enum Format { case jpg, png, text }
+    private func convert(_ doc: ScanDocument, format: Format) {
+        guard let data = store.data(for: doc) else {
+            message = l.s("تعذر قراءة المستند.", "Could not read the document."); return }
         var urls: [URL] = []
-        for (i, image) in images.enumerated() {
-            if let jpg = image.jpegData(compressionQuality: 0.9) {
+        let safeTitle = doc.title.replacingOccurrences(of: "/", with: "-")
+        switch format {
+        case .jpg, .png:
+            for (i, image) in PDFService.pageImages(from: data).enumerated() {
+                let ext = format == .jpg ? "jpg" : "png"
+                let bytes = format == .jpg ? image.jpegData(compressionQuality: 0.9) : image.pngData()
+                guard let bytes else { continue }
                 let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(doc.title)-\(i + 1).jpg")
-                try? jpg.write(to: url); urls.append(url)
+                    .appendingPathComponent("\(safeTitle)-\(i + 1).\(ext)")
+                try? bytes.write(to: url); urls.append(url)
             }
-            if let png = image.pngData() {
+        case .text:
+            var text = PDFService.extractText(from: data)
+            if text.isEmpty { text = doc.ocrText }
+            if !text.isEmpty {
                 let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(doc.title)-\(i + 1).png")
-                try? png.write(to: url); urls.append(url)
+                    .appendingPathComponent("\(safeTitle).txt")
+                try? text.write(to: url, atomically: true, encoding: .utf8)
+                urls.append(url)
             }
         }
-        let text = PDFService.extractText(from: data)
-        if !text.isEmpty {
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("\(doc.title).txt")
-            try? text.write(to: url, atomically: true, encoding: .utf8)
-            urls.append(url)
-        }
-        let vc = UIActivityViewController(activityItems: urls, applicationActivities: nil)
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first?.windows.first?.rootViewController?.present(vc, animated: true)
+        guard !urls.isEmpty else {
+            message = l.s("لا توجد نتيجة للتحويل في هذا المستند.", "Nothing to convert in this document."); return }
+        shareURLs = urls
+        showShare = true
     }
+}
+
+private struct ActivityView: UIViewControllerRepresentable {
+    let items: [URL]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
 struct CompressView: View {
