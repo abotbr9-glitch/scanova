@@ -320,70 +320,176 @@ struct ShieldView: View {
     @State private var pickDoc = false
     @State private var doc: ScanDocument?
     @State private var findings: [SensitiveFinding] = []
-    @State private var chosen: Set<UUID> = []
+    @State private var located: [String: [PDFService.LocatedRect]] = [:]
+    @State private var edit = ShieldEditState()
+    @State private var pages: [UIImage] = []
+    @State private var pageIndex = 0
+    @State private var showOriginal = false
+    @State private var manualMode = false
+    @State private var dragStart: CGPoint?
+    @State private var dragRect: CGRect?
+    @State private var mode = 0 // 0 permanent, 1 visual mask only, 2 selective
     @State private var message: String?
+    @State private var working = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(l.s("يكتشف الدرع أرقام الهوية والجواز والحسابات والبطاقات والبريد والهاتف داخل نص المستند، ويحجب ما تختاره حجباً نهائياً مدمجاً في الملف.",
-                     "The shield detects ID, passport, account, card, email and phone numbers in the document text, and permanently flattens redaction over what you choose."))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
             Button { pickDoc = true } label: {
                 Label(doc?.title ?? l.s("اختر مستنداً للفحص", "Choose a document to scan"),
                       systemImage: "shield.lefthalf.filled") }
-            if doc != nil && findings.isEmpty {
-                Label(l.s("لم يُعثر على معلومات حساسة في النص المستخرج.",
-                          "No sensitive data found in the extracted text."),
+            if working { HStack { ProgressView(); Text(l.s("جارٍ الفحص وتحديد المواضع…", "Scanning and locating…")) } }
+            if !pages.isEmpty { preview }
+            if doc != nil && !findings.isEmpty {
+                Picker("", selection: $mode) {
+                    Text(l.s("حجب دائم", "Permanent")).tag(0)
+                    Text(l.s("إخفاء بصري فقط", "Visual mask")).tag(1)
+                    Text(l.s("حجب انتقائي", "Selective")).tag(2)
+                }.pickerStyle(.segmented)
+                if mode == 1 {
+                    Text(l.s("تنبيه: الإخفاء البصري للمعاينة فقط وليس حماية دائمة، ولن يُحفظ كنسخة آمنة.",
+                             "Warning: visual mask is preview only, not permanent protection, and will not be saved as a safe copy."))
+                        .font(.caption).foregroundStyle(Theme.warning)
+                }
+                HStack(spacing: 14) {
+                    Button(l.s("تحديد الكل", "Select all")) { edit.selectAll(findings.map(\.id)) }
+                    Button(l.s("مسح الكل", "Clear all")) { edit.clearAll() }
+                    Button(l.s("تراجع", "Undo")) { edit.undo() }.disabled(!edit.canUndo)
+                    Button(l.s("إعادة", "Redo")) { edit.redo() }.disabled(!edit.canRedo)
+                }.font(.caption)
+                HStack(spacing: 14) {
+                    Toggle(l.s("الأصلي", "Original"), isOn: $showOriginal)
+                    Toggle(l.s("حجب يدوي بالسحب", "Manual drag"), isOn: $manualMode)
+                }.font(.caption)
+                if pages.count > 1 {
+                    Stepper(l.s("صفحة \(pageIndex + 1) من \(pages.count)", "Page \(pageIndex + 1) of \(pages.count)"),
+                            value: $pageIndex, in: 0...(pages.count - 1)).font(.caption)
+                }
+            }
+            if doc != nil && findings.isEmpty && !working {
+                Label(l.s("لم يُعثر على معلومات حساسة. راجع المستند بنفسك أيضاً.",
+                          "No sensitive data found. Review the document yourself too."),
                       systemImage: "checkmark.shield").foregroundStyle(Theme.success)
             }
             List(findings) { finding in
                 HStack {
-                    Image(systemName: chosen.contains(finding.id) ? "checkmark.square.fill" : "square")
+                    Image(systemName: edit.chosen.contains(finding.id) ? "checkmark.square.fill" : "square")
                         .foregroundStyle(Theme.sky)
                     VStack(alignment: .leading) {
                         Text(finding.kind.title(l)).font(.caption).foregroundStyle(.secondary)
                         Text(finding.text).font(.body.monospaced())
                     }
-                }.onTapGesture {
-                    if chosen.contains(finding.id) { chosen.remove(finding.id) } else { chosen.insert(finding.id) }
-                }
+                }.onTapGesture { edit.toggle(finding.id) }
             }
             PrimaryButton(title: l.s("حجب المحدد وحفظ نسخة آمنة", "Redact selected & save safe copy"),
                           icon: "eye.slash.fill") { redact() }
-                .disabled(chosen.isEmpty)
+                .disabled((edit.chosen.isEmpty && edit.manual.isEmpty) || working || mode == 1)
         }.padding(16)
         .navigationTitle(l.s("الدرع الذكي", "Sensitive Shield"))
         .sheet(isPresented: $pickDoc) {
             DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { picked in
-                doc = picked
-                let text = picked.ocrText.isEmpty
-                    ? (store.data(for: picked).map(PDFService.extractText) ?? "") : picked.ocrText
-                findings = SensitiveShield.detect(in: text)
-                chosen = Set(findings.map(\.id))
+                doc = picked; findings = []; located = [:]; edit = ShieldEditState(); pageIndex = 0
+                Task { await scan(picked) }
             }
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil },
                set: { if !$0 { message = nil } })) { Button(l.s("حسناً", "OK")) { message = nil } }
     }
-    private func redact() {
-        guard let doc, let data = store.data(for: doc) else { return }
-        // True redaction: rebuild PDF from page images with opaque blocks over the
-        // detected text locations is approximated by flattening + removing text layer:
-        // we render pages to images (no extractable text remains) and stamp blocks.
-        let selected = findings.filter { chosen.contains($0.id) }
-        let images = PDFService.pageImages(from: data)
-        var overlays: [PDFService.Overlay] = []
-        // Place a redaction banner block per finding on page 1 area list; the key
-        // guarantee is the rebuilt file carries no selectable original text.
-        for (i, _) in selected.enumerated() {
-            overlays.append(.init(pageIndex: 0,
-                rect: CGRect(x: 0.08, y: 0.06 + Double(i) * 0.045, width: 0.5, height: 0.035),
-                kind: .redaction))
+    private var preview: some View {
+        GeometryReader { geo in
+            let img = pages[min(pageIndex, pages.count - 1)]
+            let scale = min(geo.size.width / img.size.width, geo.size.height / img.size.height)
+            let w = img.size.width * scale, h = img.size.height * scale
+            let ox = (geo.size.width - w) / 2, oy = (geo.size.height - h) / 2
+            ZStack(alignment: .topLeading) {
+                Image(uiImage: img).resizable().frame(width: w, height: h).offset(x: ox, y: oy)
+                if !showOriginal {
+                    ForEach(Array(activeRects.enumerated()), id: \.offset) { _, r in
+                        Rectangle().fill(Color.black)
+                            .frame(width: r.width * w, height: r.height * h)
+                            .offset(x: ox + r.minX * w, y: oy + r.minY * h)
+                    }
+                    if let d = dragRect {
+                        Rectangle().fill(Color.black.opacity(0.7))
+                            .frame(width: d.width * w, height: d.height * h)
+                            .offset(x: ox + d.minX * w, y: oy + d.minY * h)
+                    }
+                }
+            }
+            .gesture(manualMode ? DragGesture(minimumDistance: 4)
+                .onChanged { v in
+                    let p = CGPoint(x: (v.location.x - ox) / w, y: (v.location.y - oy) / h)
+                    if dragStart == nil { dragStart = p }
+                    if let s = dragStart {
+                        dragRect = CGRect(x: min(s.x, p.x), y: min(s.y, p.y),
+                                          width: abs(p.x - s.x), height: abs(p.y - s.y))
+                            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                    }
+                }
+                .onEnded { _ in
+                    if let d = dragRect, d.width > 0.01, d.height > 0.005 {
+                        edit.addManual(.init(pageIndex: pageIndex, rect: d))
+                    }
+                    dragStart = nil; dragRect = nil
+                } : nil)
+        }.frame(height: 300)
+    }
+    private var activeRects: [CGRect] {
+        var rects: [CGRect] = []
+        for f in findings where edit.chosen.contains(f.id) {
+            rects += (located[f.text] ?? []).filter { $0.pageIndex == pageIndex }.map { SensitiveShield.padded($0.rect) }
         }
-        let flattened = PDFService.makePDF(images: images)  // image-only: no text layer
-        if let out = PDFService.flatten(pdf: flattened, overlays: overlays) {
+        rects += edit.manual.filter { $0.pageIndex == pageIndex }.map(\.rect)
+        return rects
+    }
+    private func scan(_ picked: ScanDocument) async {
+        working = true; defer { working = false }
+        var text = picked.ocrText
+        if let data = store.data(for: picked) {
+            pages = PDFService.pageImages(from: data, maxDimension: 1400)
+            let layer = PDFService.extractText(from: data)
+            let ocr = await PDFService.ocrText(of: data)
+            text = [text, layer, ocr].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .joined(separator: "\n")
+            findings = SensitiveShield.dedupedFindings(SensitiveShield.detect(in: text))
+            let result = await PDFService.locate(values: Array(Set(findings.map(\.text))), in: data)
+            located = result.located
+            // Only pre-select values actually located on a page; unlocated
+            // findings stay visible for manual review, never auto-claimed safe.
+            edit.chosen = Set(findings.filter { located[$0.text] != nil }.map(\.id))
+            if !result.missing.isEmpty {
+                message = l.s("بعض القيم لم يُحدد موضعها بدقة ولم تُحدد تلقائياً. راجعها أو احجبها يدوياً بالسحب.",
+                              "Some values could not be located precisely and were not auto-selected. Review them or redact manually by dragging.")
+            }
+        } else {
+            findings = SensitiveShield.dedupedFindings(SensitiveShield.detect(in: text))
+            edit.chosen = Set(findings.map(\.id))
+        }
+    }
+    private func redact() {
+        guard let doc, let data = store.data(for: doc), !working, mode != 1 else { return }
+        let selected = findings.filter { edit.chosen.contains($0.id) }
+        let values = Array(Set(selected.map(\.text)))
+        working = true
+        Task {
+            defer { working = false }
+            var overlays: [PDFService.Overlay] = []
+            for value in values {
+                guard let hits = located[value], !hits.isEmpty else {
+                    message = l.s("قيمة محددة بلا موضع دقيق، فلم تُحفظ نسخة حتى لا تبقى مكشوفة.",
+                                  "A selected value has no precise location, so no copy was saved rather than leave it exposed.")
+                    return
+                }
+                overlays += hits.map { .init(pageIndex: $0.pageIndex,
+                    rect: SensitiveShield.padded($0.rect), kind: .redaction) }
+            }
+            overlays += edit.manual.map { .init(pageIndex: $0.pageIndex, rect: $0.rect, kind: .redaction) }
+            guard let out = PDFService.flatten(pdf: data, overlays: overlays),
+                  PDFService.verifyRedacted(out, original: data, values: values) else {
+                message = l.s("فشل التحقق من النسخة المحجوبة، فلم تُحفظ.", "Verification of the redacted copy failed, so it was not saved.")
+                return
+            }
             store.importPDF(data: out, title: doc.title + l.s(" (محجوب)", " (Redacted)"))
-            message = l.s("حُفظت نسخة آمنة: صفحات مصورة دون طبقة نص قابلة للاستخراج، مع كتل حجب مدمجة.",
-                          "Safe copy saved: image-only pages with no extractable text layer, redaction blocks flattened in.")
+            message = l.s("حُفظت نسخة آمنة منفصلة والأصلي لم يتغير. صفحات مصورة دون طبقة نص، وتم التحقق أن القيم غير قابلة للاستخراج.",
+                          "Separate safe copy saved; original unchanged. Image-only pages, verified values are not extractable.")
         }
     }
 }
