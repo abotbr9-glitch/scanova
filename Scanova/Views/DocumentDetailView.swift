@@ -134,7 +134,7 @@ struct DocumentDetailView: View {
                 }
                 Menu(l.s("التصنيف", "Category")) {
                     ForEach(defaultCategories, id: \.self) { cat in
-                        Button(cat) { store.update(doc.id) { $0.category = cat } }
+                        Button(cat) { store.setCategory(doc.id, cat) }
                     }
                 }
                 Button { renameText = doc.title; showRename = true } label: {
