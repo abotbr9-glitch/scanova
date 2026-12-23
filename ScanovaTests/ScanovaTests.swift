@@ -130,6 +130,29 @@ final class SensitiveShieldTests: XCTestCase {
         }
     }
 
+    func testDetectsSpacedArabicIdentityAndOTPValues() {
+        let input = """
+        رقم الهوية: ١٢٣٤ ٥٦٧ ٨٩٠
+        Iqama No: 2345-678-901
+        CR Number: 1010 123456
+        OTP: 456789
+        Email: sultan.test@example.com
+        """
+        let findings = SensitiveShield.detect(in: input)
+        XCTAssertTrue(findings.contains { $0.kind == .idNumber && $0.text == "١٢٣٤ ٥٦٧ ٨٩٠" })
+        XCTAssertTrue(findings.contains { $0.kind == .iqama && $0.text == "2345-678-901" })
+        XCTAssertTrue(findings.contains { $0.kind == .commercialRegister && $0.text == "1010 123456" })
+        XCTAssertTrue(findings.contains { $0.kind == .secret && $0.text == "456789" })
+        XCTAssertTrue(findings.contains { $0.kind == .email && $0.text == "sultan.test@example.com" })
+    }
+
+    func testPartialOCRRangeIsOptInOnly() {
+        let line = "National ID: 1234567890"
+        XCTAssertNil(SensitiveShield.range(of: "456789", in: line))
+        XCTAssertNotNil(SensitiveShield.range(
+            of: "456789", in: line, requireTokenBoundaries: false))
+    }
+
     func testInvoiceOrdinaryNumbersNotFlagged() {
         let input = """
         Invoice No: INV-2026-001
