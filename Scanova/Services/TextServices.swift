@@ -662,6 +662,43 @@ enum SensitiveShield {
     }
 }
 
+/// Editable shield state: selection + manual rects with undo/redo.
+/// Pure value type so editing behaviour is unit-testable. Rects are
+/// normalized document coordinates (0...1, top-left), never screen points.
+struct ShieldEditState: Equatable {
+    var chosen: Set<UUID> = []
+    var manual: [PDFService.LocatedRect] = []
+    private var undoStack: [Snapshot] = []
+    private var redoStack: [Snapshot] = []
+    private struct Snapshot: Equatable { var chosen: Set<UUID>; var manual: [PDFService.LocatedRect] }
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+    private mutating func checkpoint() {
+        undoStack.append(Snapshot(chosen: chosen, manual: manual)); redoStack = []
+    }
+    mutating func toggle(_ id: UUID) {
+        checkpoint()
+        if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
+    }
+    mutating func selectAll(_ ids: [UUID]) { checkpoint(); chosen = Set(ids) }
+    mutating func clearAll() { checkpoint(); chosen = []; manual = [] }
+    mutating func addManual(_ rect: PDFService.LocatedRect) { checkpoint(); manual.append(rect) }
+    mutating func removeManual(at index: Int) {
+        guard manual.indices.contains(index) else { return }
+        checkpoint(); manual.remove(at: index)
+    }
+    mutating func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(Snapshot(chosen: chosen, manual: manual))
+        chosen = prev.chosen; manual = prev.manual
+    }
+    mutating func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(Snapshot(chosen: chosen, manual: manual))
+        chosen = next.chosen; manual = next.manual
+    }
+}
+
 // MARK: - Invoice extraction
 struct InvoiceData {
     var storeName: String?
