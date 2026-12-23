@@ -95,25 +95,21 @@ enum OCRService {
         }
     }
 
-    /// Tight rectangle covering only `value` inside a recognized
-    /// line — never the whole line. Vision's substring box is used
-    /// only when it is plausibly the size of the value: from a
-    /// multi-line observation it can be a full-width strip covering
-    /// the label, which is rejected in favour of the proportional
-    /// segment. Fragment matching is gone: it matched values on
-    /// unrelated lines and stacked spurious bars.
-    static func rect(of value: String, in line: RecognizedLine) -> CGRect? {
-        guard SensitiveShield.lineContains(line.text, value: value) else { return nil }
-        if let range = SensitiveShield.range(of: value, in: line.text),
-           let box = try? line.candidate.boundingBox(for: range) {
-            let r = SensitiveShield.topLeftRect(fromVisionBox: box.boundingBox)
-            if SensitiveShield.isPlausible(r, value: value),
-               r.height <= line.rect.height * 1.4 {
-                return r
-            }
-        }
-        return SensitiveShield.proportionalRect(
-            lineRect: line.rect, lineText: line.text, value: value)
+    /// Return a rectangle only when Vision can identify the actual
+    /// substring bounds. Character-proportional guesses are unsafe for
+    /// mixed Arabic/Latin bidirectional lines and can cover labels while
+    /// leaving value characters exposed. Uncertain cases require manual
+    /// placement instead of an invented rectangle.
+    static func rect(of value: String, in line: RecognizedLine,
+                     allowPartial: Bool = false) -> CGRect? {
+        guard let range = SensitiveShield.range(
+            of: value, in: line.text,
+            requireTokenBoundaries: !allowPartial),
+              let box = try? line.candidate.boundingBox(for: range) else { return nil }
+        let rect = SensitiveShield.topLeftRect(fromVisionBox: box.boundingBox)
+        guard SensitiveShield.isPlausible(rect, value: value),
+              rect.height <= line.rect.height * 1.4 else { return nil }
+        return rect
     }
 
     /// Crop the line region from the page image and re-OCR it, so
@@ -251,10 +247,10 @@ enum SensitiveShield {
             (.bloodType, ["blood type", "blood group", "فصيلة الدم", "فصيله الدم"],
              #"(?:AB|A|B|O)\s?[+-]"#),
             (.iqama, ["iqama", "residence permit", "رقم الإقامة", "رقم الاقامة", "الإقامة", "الاقامة"],
-             #"[0-9٠-٩]{10}"#),
+             #"[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}"#),
             (.idNumber, ["national id", "saudi id", "identity number", "id number", "civil id",
                          "رقم الهوية", "رقم الهويه", "الهوية الوطنية", "الهوية", "الهويه"],
-             #"[0-9٠-٩]{10}"#),
+             #"[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}"#),
             (.passport, ["passport", "رقم الجواز", "الجواز", "جواز السفر"],
              #"[A-Za-z0-9]{6,12}"#),
             (.license, ["driving licen[cs]e", "driver'?s licen[cs]e", "licen[cs]e number",
@@ -281,7 +277,7 @@ enum SensitiveShield {
              #"[A-Za-z]{4}[0-9]{4}"#),
             (.commercialRegister, ["commercial register", "commercial registration", "cr number", "cr",
                                    "السجل التجاري", "رقم السجل"],
-             #"[0-9٠-٩]{10}"#),
+             #"[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}"#),
             (.taxNumber, ["tax number", "vat number", "tax id", "vat id", "ein",
                           "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "الضريبي"],
              #"[0-9](?:[ \-]?[0-9]){8,16}"#),
@@ -550,9 +546,10 @@ enum SensitiveShield {
     /// must be non-alphanumeric. Substring/fragment matching is
     /// forbidden — it masked letters inside labels ("o" of blood
     /// type inside "National", CVV digits inside longer numbers).
-    static func range(of value: String, in line: String) -> Range<String.Index>? {
+    static func range(of value: String, in line: String,
+                      requireTokenBoundaries: Bool = true) -> Range<String.Index>? {
         if let r = line.range(of: value, options: .caseInsensitive),
-           hasTokenBoundaries(line, r) { return r }
+           (!requireTokenBoundaries || hasTokenBoundaries(line, r)) { return r }
         var normalized = ""
         var map: [String.Index] = []
         for index in line.indices {
@@ -567,7 +564,7 @@ enum SensitiveShield {
             let start = normalized.distance(from: normalized.startIndex, to: hit.lowerBound)
             let end = normalized.distance(from: normalized.startIndex, to: hit.upperBound)
             let r = map[start] ..< line.index(after: map[end - 1])
-            if hasTokenBoundaries(line, r) { return r }
+            if !requireTokenBoundaries || hasTokenBoundaries(line, r) { return r }
             from = normalized.index(after: hit.lowerBound)
         }
         return nil
