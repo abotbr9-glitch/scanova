@@ -193,16 +193,18 @@ enum PDFService {
         return found
     }
 
-    /// Locate every value on EVERY page where it occurs, preferring
-    /// EXACT PDF character bounds. OCR is a fallback only for pages
-    /// the text layer cannot place (scanned pages, Latin letters
-    /// dropped from a bidi layer): the line region is cropped and
-    /// re-OCR'd so Vision sees one line and its substring box is
-    /// tight — a substring box from a multi-line observation is a
-    /// full-width strip covering the label. A value present on a
-    /// page but not placed there is `missing`, never silently left
-    /// exposed while another page was redacted.
-    static func locate(values: [String], in data: Data) async
+    /// Locate every finding on EVERY page where it occurs.
+    /// Deterministic rules (rebuild after 2612240006 label-masking
+    /// and Arabic leakage):
+    /// - Exact PDF character bounds first, whole-token only.
+    /// - OCR only for pages the text layer cannot place; no union
+    ///   merging of boxes (unions grew into labels).
+    /// - Short values (CVV, blood type) only on a line carrying
+    ///   their own label — never matched inside other words/numbers.
+    /// - A page whose label line holds a fragment of the value is
+    ///   present; its box is the label-anchored non-label segment.
+    /// - Present but unplaced = missing; save is blocked upstream.
+    static func locate(findings: [SensitiveFinding], in data: Data) async
         -> (located: [String: [LocatedRect]], missing: [String]) {
         let images = pageImages(from: data, maxDimension: 2000)
         var linesByPage: [[OCRService.RecognizedLine]] = []
@@ -215,32 +217,67 @@ enum PDFService {
         }()
         var located: [String: [LocatedRect]] = [:]
         var missing: [String] = []
-        for value in values {
-            var hits = textLocations(of: value, in: data)
+        // One entry per distinct value; kinds merged for label lookup.
+        var kindsByValue: [String: [SensitiveKind]] = [:]
+        for f in findings { kindsByValue[f.text, default: []].append(f.kind) }
+        for (value, kinds) in kindsByValue {
             let needle = SensitiveShield.normalizedForMatch(value)
-            // Pages where the value demonstrably occurs.
+            let isShort = needle.count < 4
+            var hits: [LocatedRect] = isShort ? [] : textLocations(of: value, in: data)
             var presentPages = Set(hits.map(\.pageIndex))
-            for (index, text) in pageTexts.enumerated()
-            where SensitiveShield.normalizedForMatch(text).contains(needle) {
-                presentPages.insert(index)
+            if !isShort {
+                for (index, text) in pageTexts.enumerated()
+                where SensitiveShield.lineContains(text, value: value) {
+                    presentPages.insert(index)
+                }
             }
-            for (index, lines) in linesByPage.enumerated()
-            where lines.contains(where: { SensitiveShield.lineContains($0.text, value: value) }) {
-                presentPages.insert(index)
+            // Label lines prove presence even when bidi dropped letters.
+            var labelLines: [Int: [OCRService.RecognizedLine]] = [:]
+            for (index, lines) in linesByPage.enumerated() {
+                for line in lines {
+                    let hasLabel = kinds.contains {
+                        SensitiveShield.lineHasLabel(line.text, kind: $0) }
+                    let hasValue = SensitiveShield.lineContains(line.text, value: value)
+                    let hasFragment = SensitiveShield.lineContainsFragment(line.text, value: value)
+                    if hasValue && (!isShort || hasLabel) {
+                        presentPages.insert(index)
+                    }
+                    if hasLabel && (hasValue || hasFragment || isShort) {
+                        labelLines[index, default: []].append(line)
+                        if hasFragment { presentPages.insert(index) }
+                    }
+                }
             }
-            // OCR cross-check on every present page: text-layer boxes
-            // have dropped leading characters / landed on the label
-            // side for bidi lines, so union same-line OCR boxes with
-            // text boxes instead of trusting either alone.
-            for index in presentPages.sorted() {
+            for index in presentPages.sorted()
+            where !hits.contains(where: { $0.pageIndex == index }) {
                 guard index < linesByPage.count, index < images.count else { continue }
+                var placed = false
                 for line in linesByPage[index]
-                where SensitiveShield.lineContains(line.text, value: value) {
+                where SensitiveShield.lineContains(line.text, value: value)
+                    && (!isShort || kinds.contains {
+                        SensitiveShield.lineHasLabel(line.text, kind: $0) }) {
                     if let rect = await OCRService.croppedRect(
-                        of: value, in: line, image: images[index]) {
+                        of: value, in: line, image: images[index])
+                        ?? OCRService.rect(of: value, in: line) {
                         hits.append(LocatedRect(pageIndex: index, rect: rect))
-                    } else if let rect = OCRService.rect(of: value, in: line) {
-                        hits.append(LocatedRect(pageIndex: index, rect: rect))
+                        placed = true
+                    }
+                }
+                if !placed {
+                    // Exact value unreadable on this page but its label
+                    // line is here: cover the non-label segment only.
+                    for line in labelLines[index] ?? [] {
+                        for kind in kinds {
+                            if let rect = SensitiveShield.labelAnchoredRect(
+                                lineRect: line.rect, lineText: line.text, kind: kind),
+                               SensitiveShield.isPlausible(rect, value: value)
+                                || rect.width >= CGFloat(value.count) * line.rect.height * 0.3 {
+                                hits.append(LocatedRect(pageIndex: index, rect: rect))
+                                placed = true
+                                break
+                            }
+                        }
+                        if placed { break }
                     }
                 }
             }
@@ -249,20 +286,111 @@ enum PDFService {
                 missing.append(value); continue
             }
             var kept: [LocatedRect] = []
-            for page in Set(hits.map(\.pageIndex)).sorted() {
+            for page in placedPages.sorted() {
                 let rects = hits.filter { $0.pageIndex == page }.map(\.rect)
-                var merged: [CGRect] = []
-                for r in SensitiveShield.dedupedRects(rects) {
-                    if let i = merged.firstIndex(where: {
-                        abs($0.midY - r.midY) <= max($0.height, r.height)
-                            && $0.intersects(r.insetBy(dx: -0.02, dy: 0))
-                    }) { merged[i] = merged[i].union(r) } else { merged.append(r) }
-                }
-                kept += merged.map { LocatedRect(pageIndex: page, rect: $0) }
+                kept += SensitiveShield.dedupedRects(rects)
+                    .map { LocatedRect(pageIndex: page, rect: $0) }
             }
             located[value] = kept
         }
         return (located, missing)
+    }
+
+    /// Irreversible permanent redaction: pages rasterized, black
+    /// burned into the pixels over each value region, rebuilt as an
+    /// image-only PDF with empty metadata. No text stream, no
+    /// annotation, no removable layer survives.
+    static func redactPermanent(pdf: Data, rects: [LocatedRect]) -> Data? {
+        guard let doc = PDFDocument(data: pdf), doc.pageCount > 0 else { return nil }
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [
+            kCGPDFContextTitle as String: "",
+            kCGPDFContextAuthor as String: "",
+            kCGPDFContextCreator as String: "",
+            kCGPDFContextSubject as String: "",
+            kCGPDFContextKeywords as String: "",
+        ]
+        let renderer = UIGraphicsPDFRenderer(bounds: a4, format: format)
+        return renderer.pdfData { ctx in
+            for i in 0..<doc.pageCount {
+                guard let page = doc.page(at: i) else { continue }
+                ctx.beginPage()
+                let bounds = page.bounds(for: .mediaBox)
+                let scale = min(a4.width / bounds.width, a4.height / bounds.height)
+                let drawRect = CGRect(x: (a4.width - bounds.width * scale) / 2,
+                                      y: (a4.height - bounds.height * scale) / 2,
+                                      width: bounds.width * scale,
+                                      height: bounds.height * scale)
+                let thumb = page.thumbnail(
+                    of: CGSize(width: drawRect.width * 3, height: drawRect.height * 3),
+                    for: .mediaBox)
+                // Burn black into the raster itself before embedding.
+                let burned = UIGraphicsImageRenderer(size: thumb.size).image { c in
+                    thumb.draw(at: .zero)
+                    c.cgContext.setFillColor(UIColor.black.cgColor)
+                    for r in rects where r.pageIndex == i {
+                        c.cgContext.fill(CGRect(
+                            x: r.rect.minX * thumb.size.width,
+                            y: r.rect.minY * thumb.size.height,
+                            width: r.rect.width * thumb.size.width,
+                            height: r.rect.height * thumb.size.height))
+                    }
+                }
+                if let data = burned.jpegData(compressionQuality: 0.9),
+                   let img = UIImage(data: data) {
+                    img.draw(in: drawRect)
+                } else { burned.draw(in: drawRect) }
+            }
+        }
+    }
+
+    /// Mandatory post-redaction verification gate: structural checks
+    /// plus OCR of the OUTPUT. Rejects if any selected value is
+    /// readable anywhere, if detection finds a selected value again,
+    /// or if OCR reads alphanumeric text inside a redacted region.
+    static func verifyRedactedOCR(_ out: Data, original: Data,
+                                  values: [String],
+                                  rects: [LocatedRect]) async -> Bool {
+        guard verifyRedacted(out, original: original, values: values) else { return false }
+        let ocr = await ocrText(of: out)
+        for value in values
+        where SensitiveShield.normalizedForMatch(value).count >= 4 {
+            if SensitiveShield.lineContains(ocr, value: value) { return false }
+        }
+        let refound = SensitiveShield.detect(in: ocr)
+        let selected = Set(values.map { SensitiveShield.normalizedForMatch($0) })
+        if refound.contains(where: {
+            selected.contains(SensitiveShield.normalizedForMatch($0.text)) }) {
+            return false
+        }
+        // Inside each burned region OCR must read nothing.
+        let images = pageImages(from: out, maxDimension: 2000)
+        let origDoc = PDFDocument(data: original)
+        for r in rects where r.pageIndex < images.count {
+            guard let cg = images[r.pageIndex].cgImage else { continue }
+            // Map original-page-normalized rect into the A4 output page
+            // (same aspect-fit math as redactPermanent).
+            var frac = r.rect
+            if let bounds = origDoc?.page(at: r.pageIndex)?.bounds(for: .mediaBox),
+               bounds.width > 0, bounds.height > 0 {
+                let scale = min(a4.width / bounds.width, a4.height / bounds.height)
+                let dw = bounds.width * scale / a4.width
+                let dh = bounds.height * scale / a4.height
+                frac = CGRect(x: (1 - dw) / 2 + r.rect.minX * dw,
+                              y: (1 - dh) / 2 + r.rect.minY * dh,
+                              width: r.rect.width * dw,
+                              height: r.rect.height * dh)
+            }
+            let pixel = CGRect(x: frac.minX * CGFloat(cg.width),
+                               y: frac.minY * CGFloat(cg.height),
+                               width: frac.width * CGFloat(cg.width),
+                               height: frac.height * CGFloat(cg.height))
+            guard pixel.width > 8, pixel.height > 8,
+                  let crop = cg.cropping(to: pixel) else { continue }
+            let text = await OCRService.recognize(image: UIImage(cgImage: crop)).text
+            if SensitiveShield.normalizedForMatch(text).count > 2 { return false }
+        }
+        return true
     }
 
     /// Verify a permanent-redaction export: same page count, no
