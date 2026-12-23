@@ -341,8 +341,8 @@ struct ShieldView: View {
             if doc != nil && !findings.isEmpty {
                 Picker("", selection: $mode) {
                     Text(l.s("حجب دائم", "Permanent")).tag(0)
-                    Text(l.s("إخفاء بصري فقط", "Visual mask")).tag(1)
-                    Text(l.s("حجب انتقائي", "Selective")).tag(2)
+                    Text(l.s("معاينة فقط — لا يحمي", "Preview only — not protection")).tag(1)
+                    Text(l.s("اختر بنفسك", "Choose yourself")).tag(2)
                 }.pickerStyle(.segmented)
                 if mode == 1 {
                     Text(l.s("تنبيه: الإخفاء البصري للمعاينة فقط وليس حماية دائمة، ولن يُحفظ كنسخة آمنة.",
@@ -357,7 +357,7 @@ struct ShieldView: View {
                 }.font(.caption)
                 HStack(spacing: 14) {
                     Toggle(l.s("الأصلي", "Original"), isOn: $showOriginal)
-                    Toggle(l.s("حجب يدوي بالسحب", "Manual drag"), isOn: $manualMode)
+                    Toggle(l.s("حجب يدوي: اسحب فوق القيمة", "Manual: drag over the value"), isOn: $manualMode)
                 }.font(.caption)
                 if pages.count > 1 {
                     Stepper(l.s("صفحة \(pageIndex + 1) من \(pages.count)", "Page \(pageIndex + 1) of \(pages.count)"),
@@ -426,7 +426,12 @@ struct ShieldView: View {
                 }
                 .onEnded { _ in
                     if let d = dragRect, d.width > 0.01, d.height > 0.005 {
-                        edit.addManual(.init(pageIndex: pageIndex, rect: d))
+                        // Snap to at least one text line high and pad,
+                        // so a finger drag cannot leave glyph edges.
+                        let snapped = SensitiveShield.padded(CGRect(
+                            x: d.minX, y: d.midY - max(d.height, 0.028) / 2,
+                            width: d.width, height: max(d.height, 0.028)))
+                        edit.addManual(.init(pageIndex: pageIndex, rect: snapped))
                     }
                     dragStart = nil; dragRect = nil
                 } : nil)
@@ -435,7 +440,7 @@ struct ShieldView: View {
     private var activeRects: [CGRect] {
         var rects: [CGRect] = []
         for f in findings where edit.chosen.contains(f.id) {
-            rects += (located[f.text] ?? []).filter { $0.pageIndex == pageIndex }.map { SensitiveShield.padded($0.rect) }
+            rects += (located[f.text] ?? []).filter { $0.pageIndex == pageIndex }.map { SensitiveShield.expandedForCoverage($0.rect, value: f.text) }
         }
         rects += edit.manual.filter { $0.pageIndex == pageIndex }.map(\.rect)
         return rects
@@ -454,10 +459,10 @@ struct ShieldView: View {
             located = result.located
             // Only pre-select values actually located on a page; unlocated
             // findings stay visible for manual review, never auto-claimed safe.
-            edit.chosen = Set(findings.filter { located[$0.text] != nil }.map(\.id))
+            edit.chosen = Set(findings.map(\.id))
             if !result.missing.isEmpty {
-                message = l.s("بعض القيم لم يُحدد موضعها بدقة ولم تُحدد تلقائياً. راجعها أو احجبها يدوياً بالسحب.",
-                              "Some values could not be located precisely and were not auto-selected. Review them or redact manually by dragging.")
+                message = l.s("بعض القيم لم يُحدد موضعها بدقة. لن تُحفظ نسخة حتى تحجبها يدوياً أو تلغي تحديدها بنفسك.",
+                              "Some values could not be located precisely. No copy will be saved until you redact them manually or deselect them yourself.")
             }
         } else {
             findings = SensitiveShield.dedupedFindings(SensitiveShield.detect(in: text))
@@ -479,7 +484,7 @@ struct ShieldView: View {
                     return
                 }
                 overlays += hits.map { .init(pageIndex: $0.pageIndex,
-                    rect: SensitiveShield.padded($0.rect), kind: .redaction) }
+                    rect: SensitiveShield.expandedForCoverage($0.rect, value: value), kind: .redaction) }
             }
             overlays += edit.manual.map { .init(pageIndex: $0.pageIndex, rect: $0.rect, kind: .redaction) }
             guard let out = PDFService.flatten(pdf: data, overlays: overlays),
