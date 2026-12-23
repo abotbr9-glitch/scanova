@@ -591,7 +591,7 @@ enum SensitiveShield {
     /// and a digit fragment prove the value is there.
     static func labelAnchoredRect(lineRect: CGRect, lineText: String,
                                   kind: SensitiveKind) -> CGRect? {
-        let labels = labeledPatterns.filter { $0.0 == kind }.flatMap(\.1)
+        let labels = labeledPatterns.filter { $0.0 == kind }.flatMap { $0.1 }
         guard !labels.isEmpty else { return nil }
         let pattern = "(?i)(?<![A-Za-z])(?:\(labels.joined(separator: "|")))(?![A-Za-z])"
         guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
