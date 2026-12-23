@@ -383,7 +383,7 @@ enum PDFService {
         let origDoc = PDFDocument(data: original)
         for r in rects {
             guard r.pageIndex >= 0, r.pageIndex < images.count,
-                  let cg = images[r.pageIndex].cgImage else { return nil }
+                  let cg = images[r.pageIndex].cgImage else { return false }
             // Map original-page-normalized rect into the A4 output page
             // (same aspect-fit math as redactPermanent).
             var frac = r.rect
@@ -404,7 +404,7 @@ enum PDFService {
             let boundedPixel = pixel.integral.intersection(
                 CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
             guard boundedPixel.width > 8, boundedPixel.height > 8,
-                  let crop = cg.cropping(to: boundedPixel) else { return nil }
+                  let crop = cg.cropping(to: boundedPixel) else { return false }
             let text = await OCRService.recognize(image: UIImage(cgImage: crop)).text
             if SensitiveShield.normalizedForMatch(text).count > 2 { return false }
         }
@@ -500,8 +500,9 @@ enum PDFService {
         // unreadable; label-edge letters are not value leakage and
         // must not false-reject forever (2612240118).
         let origDoc = PDFDocument(data: original)
-        for r in rects where r.pageIndex < images.count {
-            guard let cg = images[r.pageIndex].cgImage else { continue }
+        for r in rects {
+            guard r.pageIndex >= 0, r.pageIndex < images.count,
+                  let cg = images[r.pageIndex].cgImage else { return nil }
             var frac = r.rect
             if let bounds = origDoc?.page(at: r.pageIndex)?.bounds(for: .mediaBox),
                bounds.width > 0, bounds.height > 0 {
@@ -520,7 +521,7 @@ enum PDFService {
             let boundedPixel = pixel.integral.intersection(
                 CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
             guard boundedPixel.width > 8, boundedPixel.height > 8,
-                  let crop = cg.cropping(to: boundedPixel) else { return false }
+                  let crop = cg.cropping(to: boundedPixel) else { return nil }
             let text = await OCRService.recognize(image: UIImage(cgImage: crop)).text
             let norm = SensitiveShield.normalizedForMatch(text)
             for value in values {
