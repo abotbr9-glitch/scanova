@@ -211,6 +211,9 @@ enum PDFService {
         for image in images {
             linesByPage.append(await OCRService.recognizeLines(image: image))
         }
+        let rowGroupsByPage = linesByPage.map { lines in
+            SensitiveShield.groupedOCRRows(rects: lines.map(\\.rect))
+        }
         let pageTexts: [String] = {
             guard let doc = PDFDocument(data: data) else { return [] }
             return (0..<doc.pageCount).map { doc.page(at: $0)?.string ?? "" }
@@ -244,6 +247,24 @@ enum PDFService {
                     if hasLabel && (hasValue || hasFragment || isShort),
                        hasFragment {
                         presentPages.insert(index)
+                    }
+                }
+            }
+            for (index, groups) in rowGroupsByPage.enumerated() where index < images.count {
+                for group in groups {
+                    let rowLines = group.map { linesByPage[index][$0] }
+                    let rowText = rowLines.map(\\.text).joined(separator: " ")
+                    let hasLabel = kinds.contains { SensitiveShield.lineHasLabel(rowText, kind: $0) }
+                    let hasValue = SensitiveShield.lineContains(rowText, value: value)
+                    let hasFragment = SensitiveShield.lineContainsFragment(rowText, value: value)
+                    guard hasLabel && (hasValue || hasFragment) else { continue }
+                    presentPages.insert(index)
+                    for line in rowLines where SensitiveShield.lineContains(line.text, value: value) {
+                        if let rect = await OCRService.croppedRect(of: value, in: line, image: images[index])
+                            ?? OCRService.rect(of: value, in: line),
+                           SensitiveShield.isPlausible(rect, value: value) {
+                            hits.append(LocatedRect(pageIndex: index, rect: rect))
+                        }
                     }
                 }
             }
@@ -585,6 +606,22 @@ enum PDFService {
 
     /// OCR text of every page, for shield detection on imported PDFs that
     /// carry no extractable text.
+    /// OCR text arranged by visual table rows rather than raw top-to-bottom
+    /// observations. This lets label and value cells on the same row be
+    /// detected together while preserving each cell's own geometry in locate().
+    static func ocrRowText(of data: Data) async -> String {
+        var pages: [String] = []
+        for image in pageImages(from: data, maxDimension: 2000) {
+            let lines = await OCRService.recognizeLines(image: image)
+            let rows = SensitiveShield.groupedOCRRows(rects: lines.map(\\.rect))
+            let text = rows.map { indices in
+                indices.map { lines[$0].text }.joined(separator: " ")
+            }.joined(separator: "\\n")
+            pages.append(text)
+        }
+        return pages.joined(separator: "\\n")
+    }
+
     static func ocrText(of data: Data) async -> String {
         var pages: [String] = []
         for image in pageImages(from: data, maxDimension: 2000) {
