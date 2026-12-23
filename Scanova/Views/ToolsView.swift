@@ -573,9 +573,11 @@ struct ShieldView: View {
                     rect: SensitiveShield.expandedForCoverage($0.rect, value: value)) }
             }
             rects += edit.manual
-            guard let out = PDFService.redactPermanent(pdf: data, rects: rects),
-                  await PDFService.verifyRedactedOCR(out, original: data,
-                                                     values: values, rects: rects) else {
+            // Repair loop: any selected value OCR can still read gets
+            // its box added/expanded and the copy re-rendered and
+            // re-verified, instead of rejecting the save outright.
+            guard let out = await PDFService.redactWithRepair(
+                pdf: data, values: values, rects: rects) else {
                 message = l.s("فشل التحقق من النسخة المحجوبة، فلم تُحفظ.", "Verification of the redacted copy failed, so it was not saved.")
                 return
             }
