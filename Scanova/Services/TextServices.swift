@@ -56,6 +56,69 @@ enum OCRService {
         }
     }
 
+    /// One recognized text line with its on-page rectangle
+    /// (normalized 0...1, origin top-left, matching PDFService.Overlay).
+    struct RecognizedLine {
+        var text: String
+        var rect: CGRect
+        var candidate: VNRecognizedText
+    }
+
+    static func recognizeLines(image: UIImage) async -> [RecognizedLine] {
+        guard let cg = image.cgImage else { return [] }
+        return await withCheckedContinuation { cont in
+            let request = VNRecognizeTextRequest { req, _ in
+                let obs = (req.results as? [VNRecognizedTextObservation]) ?? []
+                var lines: [RecognizedLine] = []
+                for o in obs {
+                    if let top = o.topCandidates(1).first {
+                        lines.append(RecognizedLine(
+                            text: top.string,
+                            rect: SensitiveShield.topLeftRect(fromVisionBox: o.boundingBox),
+                            candidate: top))
+                    }
+                }
+                cont.resume(returning: lines)
+            }
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            let supported = (try? VNRecognizeTextRequest.supportedRecognitionLanguages(
+                for: .accurate, revision: VNRecognizeTextRequest.currentRevision)) ?? []
+            var langs: [String] = []
+            if supported.contains(where: { $0.hasPrefix("ar") }) { langs.append("ar-SA") }
+            langs.append("en-US")
+            request.recognitionLanguages = langs
+            let handler = VNImageRequestHandler(cgImage: cg, orientation: cgOrientation(image), options: [:])
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? handler.perform([request])
+            }
+        }
+    }
+
+    /// Tight rectangle covering only `value` inside a recognized line —
+    /// never the whole line or paragraph. Vision's substring box is the
+    /// authoritative tight box; it is used ALONE. (Unioning it with a
+    /// proportional estimate of a multi-line observation produced the
+    /// giant blocks covering labels and neighbouring lines.) The
+    /// proportional estimate is only a fallback when Vision gives no
+    /// substring box, and its height is capped to one line.
+    static func rect(of value: String, in line: RecognizedLine) -> CGRect? {
+        guard SensitiveShield.lineContains(line.text, value: value)
+                || SensitiveShield.lineContainsFragment(line.text, value: value)
+        else { return nil }
+        if let range = SensitiveShield.range(of: value, in: line.text),
+           let box = try? line.candidate.boundingBox(for: range) {
+            let r = SensitiveShield.topLeftRect(fromVisionBox: box.boundingBox)
+            if r.width > 0, r.height > 0 {
+                return SensitiveShield.capped(r)
+            }
+        }
+        guard let estimate = SensitiveShield.proportionalRect(
+            lineRect: line.rect, lineText: line.text, value: value)
+        else { return nil }
+        return SensitiveShield.capped(estimate)
+    }
+
     private static func cgOrientation(_ image: UIImage) -> CGImagePropertyOrientation {
         switch image.imageOrientation {
         case .up: return .up
@@ -89,15 +152,43 @@ enum OCRService {
 
 // MARK: - Sensitive data shield
 enum SensitiveKind: String, CaseIterable {
-    case email, phone, card, iban, idNumber, passport
+    case email, phone, card, cardExpiry, cvv, iban, bankAccount, routing, swift
+    case idNumber, iqama, passport, license, ssn, governmentId, dob, bloodType
+    case nationalAddress, commercialRegister, taxNumber
+    case medicalFile, insurancePolicy, plate, vin, employeeId, studentId
+    case secret, cryptoWallet, financial, companyId
     func title(_ l: L) -> String {
         switch self {
         case .email: return l.s("بريد إلكتروني", "Email")
         case .phone: return l.s("رقم هاتف", "Phone")
         case .card: return l.s("رقم بطاقة", "Card number")
+        case .cardExpiry: return l.s("تاريخ انتهاء البطاقة", "Card expiry")
+        case .cvv: return l.s("رمز تحقق البطاقة", "Card CVV")
         case .iban: return l.s("آيبان", "IBAN")
-        case .idNumber: return l.s("رقم هوية", "ID number")
+        case .bankAccount: return l.s("رقم حساب بنكي", "Bank account")
+        case .routing: return l.s("رقم توجيه بنكي", "Routing number")
+        case .swift: return l.s("رمز سويفت", "SWIFT/BIC")
+        case .idNumber: return l.s("رقم هوية", "National ID")
+        case .iqama: return l.s("رقم إقامة", "Iqama")
         case .passport: return l.s("رقم جواز", "Passport")
+        case .license: return l.s("رقم رخصة قيادة", "Driving license")
+        case .ssn: return l.s("رقم ضمان اجتماعي", "Social Security")
+        case .governmentId: return l.s("رقم تعريف رسمي", "Government ID")
+        case .dob: return l.s("تاريخ ميلاد", "Date of birth")
+        case .bloodType: return l.s("فصيلة دم", "Blood type")
+        case .nationalAddress: return l.s("عنوان وطني", "National address")
+        case .commercialRegister: return l.s("سجل تجاري", "Commercial register")
+        case .taxNumber: return l.s("رقم ضريبي", "Tax/VAT number")
+        case .medicalFile: return l.s("رقم ملف طبي", "Medical file")
+        case .insurancePolicy: return l.s("رقم تأمين", "Insurance policy")
+        case .plate: return l.s("لوحة مركبة", "Vehicle plate")
+        case .vin: return l.s("رقم هيكل مركبة", "VIN")
+        case .employeeId: return l.s("رقم وظيفي", "Employee ID")
+        case .studentId: return l.s("رقم جامعي", "Student ID")
+        case .secret: return l.s("رقم سري", "Secret / password")
+        case .cryptoWallet: return l.s("محفظة رقمية", "Crypto wallet")
+        case .financial: return l.s("بيانات مالية", "Financial data")
+        case .companyId: return l.s("معرف شركة", "Company ID")
         }
     }
 }
@@ -110,27 +201,191 @@ struct SensitiveFinding: Identifiable {
 }
 
 enum SensitiveShield {
+    /// Detection is two-tier for precision:
+    /// 1. Label-anchored: ambiguous values (CVV, expiry, plate, file/policy/
+    ///    employee numbers, DOB, blood type, account, routing, SWIFT, CR…)
+    ///    are only flagged next to their Arabic/English label, so ordinary
+    ///    invoice dates, totals and quantities are not redacted.
+    /// 2. Standalone strong patterns, validated where a checksum exists
+    ///    (card Luhn, SSN ranges, VIN check digit, phone digit count).
     static func detect(in text: String) -> [SensitiveFinding] {
-        let patterns: [(SensitiveKind, String)] = [
-            (.email, #"[\w.+-]+@[\w-]+\.[\w.]+"#),
-            (.iban, #"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}\b"#),
-            (.card, #"\b(?:\d[ -]?){13,19}\b"#),
-            (.idNumber, #"\b[12]\d{9}\b"#),
-            (.passport, #"\b[A-Z]\d{8}\b"#),
-            (.phone, #"(?:\+966|00966|0)?5\d{8}\b"#),
+        let token = #"[A-Za-z0-9][A-Za-z0-9\-]{2,30}"#
+        let labeled: [(SensitiveKind, [String], String)] = [
+            (.secret, ["password", "passcode", "pin code", "pin", "otp", "one[- ]time (?:code|password)",
+                       "api key", "secret key", "كلمة المرور", "كلمه المرور", "الرقم السري", "رمز التحقق", "رمز الدخول"],
+             #"\S{4,64}"#),
+            (.cvv, ["cvv", "cvc", "security code", "card verification", "رمز تحقق البطاقة"],
+             #"[0-9٠-٩]{3,4}"#),
+            (.cardExpiry, ["expiry", "expiration", "exp\\. date", "valid thru", "valid through",
+                           "تاريخ الانتهاء", "تاريخ انتهاء البطاقة", "الانتهاء"],
+             #"(?:0[1-9]|1[0-2])\s?/\s?(?:[0-9]{2}|[0-9]{4})"#),
+            (.dob, ["date of birth", "birth ?date", "d\\.o\\.b", "dob", "تاريخ الميلاد", "الميلاد"],
+             #"(?:[0-9]{1,4}[\/\-.][0-9]{1,2}[\/\-.][0-9]{1,4}|[0-9]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9]{4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9]{1,2},?\s+[0-9]{4})"#),
+            (.bloodType, ["blood type", "blood group", "فصيلة الدم", "فصيله الدم"],
+             #"(?:AB|A|B|O)\s?[+-]"#),
+            (.iqama, ["iqama", "residence permit", "رقم الإقامة", "رقم الاقامة", "الإقامة", "الاقامة"],
+             #"[0-9٠-٩]{10}"#),
+            (.idNumber, ["national id", "saudi id", "identity number", "id number", "civil id",
+                         "رقم الهوية", "رقم الهويه", "الهوية الوطنية", "الهوية", "الهويه"],
+             #"[0-9٠-٩]{10}"#),
+            (.passport, ["passport", "رقم الجواز", "الجواز", "جواز السفر"],
+             #"[A-Za-z0-9]{6,12}"#),
+            (.license, ["driving licen[cs]e", "driver'?s licen[cs]e", "licen[cs]e number",
+                        "رخصة القيادة", "رقم الرخصة", "الرخصة"],
+             token),
+            (.ssn, ["social security", "ssn", "الضمان الاجتماعي"],
+             #"[0-9]{3}[ \-][0-9]{2}[ \-][0-9]{4}|[0-9]{9}"#),
+            (.governmentId, ["national insurance", "nhs number", "medicare", "medicaid",
+                             "voter id", "military id", "state id", "emirates id", "qatar id",
+                             "kuwait civil id", "bahrain id", "oman id", "رقم تعريف", "الرقم المدني"],
+             token),
+            (.iban, ["iban", "الآيبان", "الايبان", "آيبان", "ايبان"],
+             #"[A-Z]{2}[0-9]{2}(?:[ ]?[A-Za-z0-9]{4}){2,7}(?:[ ]?[A-Za-z0-9]{1,3})?"#),
+            (.swift, ["swift", "bic", "السويفت", "سويفت"],
+             #"[A-Za-z]{6}[A-Za-z0-9]{2}(?:[A-Za-z0-9]{3})?"#),
+            (.routing, ["routing number", "routing", "aba number", "رقم التوجيه"],
+             #"[0-9]{9}"#),
+            (.bankAccount, ["account number", "bank account", "account no", "account", "acct",
+                            "رقم الحساب", "الحساب البنكي", "رقم حساب"],
+             #"[0-9](?:[ \-]?[0-9]){5,24}"#),
+            (.card, ["card number", "credit card", "debit card", "رقم البطاقة", "البطاقة"],
+             #"[0-9](?:[ \-]?[0-9]){12,18}"#),
+            (.nationalAddress, ["national address", "short address", "العنوان الوطني", "العنوان المختصر"],
+             #"[A-Za-z]{4}[0-9]{4}"#),
+            (.commercialRegister, ["commercial register", "commercial registration", "cr number", "cr",
+                                   "السجل التجاري", "رقم السجل"],
+             #"[0-9٠-٩]{10}"#),
+            (.taxNumber, ["tax number", "vat number", "tax id", "vat id", "ein",
+                          "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "الضريبي"],
+             #"[0-9](?:[ \-]?[0-9]){8,16}"#),
+            (.medicalFile, ["patient file", "medical file", "patient id", "medical record",
+                            "file number", "الملف الطبي", "رقم الملف", "رقم ملف المريض"],
+             token),
+            (.insurancePolicy, ["insurance policy", "policy number", "insurance number",
+                                "member id", "بوليصة التأمين", "رقم التأمين", "رقم البوليصة", "التأمين"],
+             token),
+            (.vin, ["vin", "vehicle identification", "chassis", "رقم الهيكل", "الهيكل"],
+             #"[A-Za-z0-9]{11,17}"#),
+            (.plate, ["vehicle plate", "plate number", "license plate", "plate",
+                      "لوحة المركبة", "رقم اللوحة", "اللوحة"],
+             #"(?:[A-Za-z]{1,4}|[؀-ۿ]{1,4})[ ]?[0-9٠-٩]{1,4}"#),
+            (.employeeId, ["employee id", "employee number", "staff id",
+                           "الرقم الوظيفي", "رقم الموظف"],
+             token),
+            (.studentId, ["student id", "student number", "university id",
+                          "الرقم الجامعي", "رقم الطالب"],
+             token),
+            (.financial, ["salary", "income", "account balance", "balance", "credit limit",
+                          "الراتب", "الدخل", "رصيد الحساب", "الرصيد"],
+             #"[0-9](?:[,.]?[0-9]){2,}(?:\s?(?:SAR|USD|EUR|ر\.س|ريال|\$|€))?"#),
+            (.companyId, ["lei", "duns", "company registration", "registration number",
+                          "trade license", "رقم المنشأة", "رقم الشركة", "رخصة تجارية"],
+             token),
+            (.routing, ["sort code", "bsb", "clabe", "رمز الفرع"],
+             #"[0-9]{2}[ \-]?[0-9]{2}[ \-]?[0-9]{2}|[0-9]{6}|[0-9]{18}"#),
+            (.governmentId, ["aadhaar", "pan card", "cpf", "cnpj", "curp", "dni", "nie",
+                             "codice fiscale", "bsn", "pesel", "رقم الإقامة الموحد"],
+             token),
+            (.secret, ["bearer token", "access token", "refresh token", "private key",
+                       "seed phrase", "recovery phrase", "رمز الدخول السري", "المفتاح الخاص"],
+             #"\S{4,128}"#),
+            (.phone, ["phone", "mobile", "telephone", "cell", "whatsapp",
+                      "رقم الجوال", "الجوال", "الهاتف", "رقم الهاتف"],
+             #"\+?[0-9][0-9\s\-()]{6,}[0-9]"#),
+            (.email, ["email", "e-mail", "البريد الإلكتروني", "البريد الالكتروني", "الإيميل", "الايميل"],
+             #"[\w.+-]+@[\w-]+\.[\w.]+"#),
         ]
+        let standalone: [(SensitiveKind, String)] = [
+            (.email, #"[\w.+-]+@[\w-]+\.[\w.]+"#),
+            (.iban, #"\b[A-Z]{2}[0-9]{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b"#),
+            (.cryptoWallet, #"\b0x[0-9a-fA-F]{40}\b|\bbc1[ac-hj-np-z02-9]{11,71}\b|\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b"#),
+            (.card, #"\b[2-6](?:[ \-]?[0-9]){12,18}\b"#),
+            (.ssn, #"\b[0-9]{3}-[0-9]{2}-[0-9]{4}\b"#),
+            (.taxNumber, #"\b[0-9]{2}-[0-9]{7}\b|\b3[0-9]{13}3\b"#),
+            (.vin, #"\b[A-HJ-NPR-Z0-9]{17}\b"#),
+            (.nationalAddress, #"\b[A-Z]{4}[0-9]{4}\b"#),
+            (.passport, #"\b[A-Z][0-9]{8}\b"#),
+            (.iqama, #"\b2[0-9٠-٩]{9}\b"#),
+            (.idNumber, #"\b1[0-9٠-٩]{9}\b"#),
+            (.phone, #"\+\d{1,3}(?:[\s\-]?\d){6,14}\b"#),
+            (.phone, #"(?:\([0-9]{3}\)\s?|\b[0-9]{3}[\-.])[0-9]{3}[\-.][0-9]{4}\b"#),
+            (.phone, #"\b(?:00966|966|0)?5[0-9]{8}\b|\b05[0-9](?:[\s\-]?[0-9]){7}\b|\b01[1-7][\s\-]?[0-9]{3}[\s\-]?[0-9]{4}\b"#),
+        ]
+
         var findings: [SensitiveFinding] = []
         let ns = text as NSString
-        for (kind, pattern) in patterns {
+        let full = NSRange(location: 0, length: ns.length)
+        func add(_ kind: SensitiveKind, _ range: NSRange, strict: Bool) {
+            guard range.location != NSNotFound, range.length > 0 else { return }
+            let value = ns.substring(with: range)
+                .trimmingCharacters(in: .whitespaces)
+            guard !value.isEmpty, valid(kind, value, strict: strict) else { return }
+            // Range of the trimmed value inside the match.
+            let trimmed = (ns.substring(with: range) as NSString).range(of: value)
+            let r = NSRange(location: range.location + trimmed.location, length: trimmed.length)
+            if findings.contains(where: { NSIntersectionRange($0.range, r).length > 0 }) { return }
+            findings.append(SensitiveFinding(kind: kind, text: value, range: r))
+        }
+        for (kind, labels, value) in labeled {
+            let pattern = "(?i)(?<![A-Za-z])(?:\(labels.joined(separator: "|")))(?![A-Za-z])"
+                + #"\s*(?:no\.?|number|#|رقم)?\s*[:：\-]?\s*("# + value + ")"
             guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
-            for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                let value = ns.substring(with: m.range)
-                if kind == .card && !luhnValid(value) { continue }
-                if findings.contains(where: { NSIntersectionRange($0.range, m.range).length > 0 }) { continue }
-                findings.append(SensitiveFinding(kind: kind, text: value, range: m.range))
+            for m in re.matches(in: text, range: full) where m.numberOfRanges > 1 {
+                add(kind, m.range(at: 1), strict: false)
             }
         }
+        for (kind, pattern) in standalone {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
+            for m in re.matches(in: text, range: full) { add(kind, m.range, strict: true) }
+        }
         return findings.sorted { $0.range.location < $1.range.location }
+    }
+
+    /// Kind-specific validation so look-alike ordinary numbers stay visible.
+    static func valid(_ kind: SensitiveKind, _ value: String, strict: Bool = true) -> Bool {
+        let digits = value.filter(\.isNumber).compactMap { $0.wholeNumberValue }
+        switch kind {
+        case .card:
+            // Labelled card numbers are flagged even if OCR broke the
+            // checksum; unlabelled digit runs must pass Luhn.
+            return (13...19).contains(digits.count) && (!strict || luhnValid(value))
+        case .iban:
+            let compact = value.filter { !$0.isWhitespace }
+            return (15...34).contains(compact.count)
+        case .ssn:
+            guard digits.count == 9 else { return false }
+            let area = digits[0] * 100 + digits[1] * 10 + digits[2]
+            let group = digits[3] * 10 + digits[4]
+            let serial = digits[5] * 1000 + digits[6] * 100 + digits[7] * 10 + digits[8]
+            return area != 0 && area != 666 && area < 900 && group != 0 && serial != 0
+        case .vin:
+            return !strict || (value.count == 17 && vinCheckDigitValid(value))
+        case .phone:
+            return (7...15).contains(digits.count)
+        case .bankAccount, .taxNumber:
+            return digits.count >= 6
+        default:
+            return true
+        }
+    }
+
+    static func vinCheckDigitValid(_ vin: String) -> Bool {
+        let values: [Character: Int] = [
+            "A": 1, "B": 2, "C": 3, "D": 4, "E": 5, "F": 6, "G": 7, "H": 8,
+            "J": 1, "K": 2, "L": 3, "M": 4, "N": 5, "P": 7, "R": 9,
+            "S": 2, "T": 3, "U": 4, "V": 5, "W": 6, "X": 7, "Y": 8, "Z": 9]
+        let weights = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2]
+        let chars = Array(vin.uppercased())
+        guard chars.count == 17, chars.contains(where: \.isLetter),
+              chars.contains(where: \.isNumber) else { return false }
+        var sum = 0
+        for (i, ch) in chars.enumerated() {
+            let v = ch.wholeNumberValue ?? values[ch] ?? -1
+            guard v >= 0 else { return false }
+            sum += v * weights[i]
+        }
+        let check = sum % 11
+        return chars[8] == (check == 10 ? "X" : Character(String(check)))
     }
 
     static func luhnValid(_ raw: String) -> Bool {
@@ -143,6 +398,207 @@ enum SensitiveShield {
             sum += v
         }
         return sum % 10 == 0
+    }
+
+    // MARK: Placement geometry (normalized 0...1, origin top-left)
+
+    /// Vision boxes are normalized with origin bottom-left.
+    static func topLeftRect(fromVisionBox box: CGRect) -> CGRect {
+        CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
+    }
+
+    /// PDFKit selection bounds are in page coordinates (origin bottom-left,
+    /// unrotated). Convert to normalized top-left in displayed orientation.
+    static func topLeftRect(fromPDFBounds bounds: CGRect, pageBounds: CGRect,
+                            rotation: Int) -> CGRect {
+        guard pageBounds.width > 0, pageBounds.height > 0 else { return .zero }
+        var r = CGRect(x: (bounds.minX - pageBounds.minX) / pageBounds.width,
+                       y: 1 - (bounds.maxY - pageBounds.minY) / pageBounds.height,
+                       width: bounds.width / pageBounds.width,
+                       height: bounds.height / pageBounds.height)
+        switch ((rotation % 360) + 360) % 360 {
+        case 90:  // displayed page is the stored page turned clockwise
+            r = CGRect(x: 1 - r.maxY, y: r.minX, width: r.height, height: r.width)
+        case 180:
+            r = CGRect(x: 1 - r.maxX, y: 1 - r.maxY, width: r.width, height: r.height)
+        case 270:
+            r = CGRect(x: r.minY, y: 1 - r.maxX, width: r.height, height: r.width)
+        default:
+            break
+        }
+        return r
+    }
+
+    /// Grow a block slightly so no glyph edge peeks out; clamp to page.
+    static func padded(_ rect: CGRect) -> CGRect {
+        // Small padding only: the block must stay the size of the value.
+        // (Generous vertical padding merged neighbouring lines into one
+        // giant black column — the over-redaction users rejected.)
+        let dx = max(0.003, rect.width * 0.015)
+        // Total height stays <= ~1.16x the value/line height, so a
+        // block can never merge with the line above or below.
+        let dy = rect.height * 0.08
+        let x = max(0, rect.minX - dx), y = max(0, rect.minY - dy)
+        return CGRect(x: x, y: y,
+                      width: min(1 - x, rect.width + dx * 2),
+                      height: min(1 - y, rect.height + dy * 2))
+    }
+
+    /// Cap a block's height to about one text line (~1.2x a typical
+    /// line on the page), shrinking around its centre. A taller box
+    /// is a paragraph/observation box, not a value box; drawing it
+    /// as-is covers labels and neighbouring lines.
+    static func capped(_ rect: CGRect, maxHeight: CGFloat = 0.05) -> CGRect {
+        guard rect.height > maxHeight else { return rect }
+        return CGRect(x: rect.minX, y: rect.midY - maxHeight / 2,
+                      width: rect.width, height: maxHeight)
+    }
+
+    /// Drop near-duplicate rects for the same occurrence (PDF text box
+    /// and OCR box of one value) without unioning them into a wider
+    /// block. Distinct occurrences on the page are all kept.
+    static func dedupedRects(_ rects: [CGRect]) -> [CGRect] {
+        var kept: [CGRect] = []
+        // Tightest first: when a tight value box and a huge paragraph
+        // box describe one occurrence, keep the tight one and drop
+        // the huge one (sorting by minY kept the huge box, whose top
+        // is highest, and dropped the exact box).
+        for rect in rects.sorted(by: { $0.width * $0.height < $1.width * $1.height }) {
+            let duplicate = kept.contains { other in
+                let inter = other.intersection(rect)
+                guard !inter.isNull, inter.width > 0, inter.height > 0 else { return false }
+                let interArea = inter.width * inter.height
+                let minArea = min(other.width * other.height, rect.width * rect.height)
+                return minArea > 0 && interArea / minArea > 0.6
+            }
+            if !duplicate { kept.append(rect) }
+        }
+        return kept
+    }
+
+    /// Range of `value` inside `line`, tolerant of spacing/punctuation
+    /// and Arabic-Indic digits, mapped back to the line's own indices.
+    static func range(of value: String, in line: String) -> Range<String.Index>? {
+        if let r = line.range(of: value, options: .caseInsensitive) { return r }
+        // Normalized search with an index map.
+        var normalized = ""
+        var map: [String.Index] = []
+        for index in line.indices {
+            let ch = line[index]
+            let n = normalizedForMatch(String(ch))
+            normalized += n
+            for _ in n { map.append(index) }
+        }
+        let needle = normalizedForMatch(value)
+        guard !needle.isEmpty, let hit = normalized.range(of: needle) else {
+            // Fragment fallback (broken bidi text): first/last 6 chars.
+            guard needle.count >= 8 else { return nil }
+            for frag in [String(needle.prefix(6)), String(needle.suffix(6))] {
+                if let h = normalized.range(of: frag) {
+                    return map[normalized.distance(from: normalized.startIndex, to: h.lowerBound)]
+                        ..< line.index(after: map[normalized.distance(from: normalized.startIndex, to: h.upperBound) - 1])
+                }
+            }
+            return nil
+        }
+        let start = normalized.distance(from: normalized.startIndex, to: hit.lowerBound)
+        let end = normalized.distance(from: normalized.startIndex, to: hit.upperBound)
+        return map[start] ..< line.index(after: map[end - 1])
+    }
+
+    /// Character-proportional estimate of the value's segment of its
+    /// line. Arabic/RTL lines run right-to-left visually, so the
+    /// segment is mirrored. Height is exactly the line height.
+    static func proportionalRect(lineRect: CGRect, lineText: String,
+                                 value: String) -> CGRect? {
+        let lineNorm = normalizedForMatch(lineText)
+        let needle = normalizedForMatch(value)
+        guard !lineNorm.isEmpty, !needle.isEmpty else { return nil }
+        var startFrac: CGFloat
+        var widthFrac: CGFloat
+        if let hit = lineNorm.range(of: needle) {
+            startFrac = CGFloat(lineNorm.distance(from: lineNorm.startIndex, to: hit.lowerBound))
+                / CGFloat(lineNorm.count)
+            widthFrac = CGFloat(needle.count) / CGFloat(lineNorm.count)
+        } else if needle.count >= 8,
+                  let hit = lineNorm.range(of: String(needle.prefix(6)))
+                    ?? lineNorm.range(of: String(needle.suffix(6))) {
+            // Only a fragment is on the line: centre the full estimated
+            // width on the fragment.
+            let fragStart = CGFloat(lineNorm.distance(from: lineNorm.startIndex, to: hit.lowerBound))
+                / CGFloat(lineNorm.count)
+            widthFrac = CGFloat(needle.count) / CGFloat(lineNorm.count)
+            startFrac = fragStart + (CGFloat(6) / CGFloat(lineNorm.count) - widthFrac) / 2
+        } else { return nil }
+        widthFrac = min(widthFrac, 1)
+        startFrac = min(max(startFrac, 0), 1 - widthFrac)
+        let isRTL = lineText.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
+        let x = isRTL
+            ? lineRect.maxX - (startFrac + widthFrac) * lineRect.width
+            : lineRect.minX + startFrac * lineRect.width
+        // A Vision observation can span several lines; its height is
+        // NOT one line height. Cap to a single estimated line and
+        // place it on the row the value's character offset implies,
+        // so the block never covers neighbouring lines.
+        let singleLine: CGFloat = 0.028
+        guard lineRect.height > singleLine * 1.6 else {
+            return CGRect(x: x, y: lineRect.minY,
+                          width: widthFrac * lineRect.width, height: lineRect.height)
+        }
+        let rows = max(1, (lineRect.height / singleLine).rounded())
+        let rowHeight = lineRect.height / rows
+        let charFrac = startFrac
+        let row = min(rows - 1, (charFrac * rows).rounded(.down))
+        return CGRect(x: x, y: lineRect.minY + row * rowHeight,
+                      width: widthFrac * lineRect.width, height: rowHeight)
+    }
+
+    /// Drop findings whose value is only a fragment of a longer finding
+    /// (e.g. "2929" from a broken Arabic PDF text layer vs the full
+    /// "RRRD2929" from OCR), keeping the full value so the whole thing
+    /// is selected and covered.
+    static func dedupedFindings(_ findings: [SensitiveFinding]) -> [SensitiveFinding] {
+        let normalized = findings.map { normalizedForMatch($0.text) }
+        return findings.enumerated().filter { i, _ in
+            !normalized.enumerated().contains { j, other in
+                j != i && other.count > normalized[i].count
+                    && other.contains(normalized[i])
+            }
+        }.map(\.element)
+    }
+
+    /// Loose comparison for OCR/PDF text: case, spacing, punctuation and
+    /// Arabic-Indic digits must not prevent locating a detected value.
+    static func normalizedForMatch(_ text: String) -> String {
+        var out = ""
+        for scalar in text.lowercased().unicodeScalars {
+            if (0x0660...0x0669).contains(scalar.value) {
+                out += String(scalar.value - 0x0660)
+            } else if (0x06F0...0x06F9).contains(scalar.value) {
+                out += String(scalar.value - 0x06F0)
+            } else if CharacterSet.alphanumerics.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
+    }
+
+    static func lineContains(_ line: String, value: String) -> Bool {
+        let needle = normalizedForMatch(value)
+        guard !needle.isEmpty else { return false }
+        return normalizedForMatch(line).contains(needle)
+    }
+
+    /// True when the line contains a substantial fragment of the value
+    /// (its first or last 6 normalized characters). Broken Arabic PDF
+    /// text layers and OCR can each keep only part of a bidi value;
+    /// matching a fragment still lets the whole line be covered.
+    static func lineContainsFragment(_ line: String, value: String) -> Bool {
+        let needle = normalizedForMatch(value)
+        guard needle.count >= 8 else { return false }
+        let haystack = normalizedForMatch(line)
+        return haystack.contains(String(needle.prefix(6)))
+            || haystack.contains(String(needle.suffix(6)))
     }
 
     /// Replace selected findings in text with blocks (for text exports).

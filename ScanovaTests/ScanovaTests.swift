@@ -67,6 +67,80 @@ final class SensitiveShieldTests: XCTestCase {
         XCTAssertTrue(SensitiveShield.detect(in: input).isEmpty)
     }
 
+    func testDetectsSaudiLabeledKinds() {
+        let input = """
+        Saudi National ID: 1234567890
+        Iqama No: 2345678901
+        Passport No: X1234567
+        Driving License: 3456789012
+        Date of Birth: 01/01/1990
+        Blood Type: O+
+        National Address: RRRD2929
+        CR Number: 1010123456
+        Tax Number: 300123456700003
+        """
+        for kind: SensitiveKind in [.idNumber, .iqama, .passport, .license, .dob,
+                                    .bloodType, .nationalAddress, .commercialRegister, .taxNumber] {
+            XCTAssertTrue(hasKind(kind, in: input), "missing \(kind)")
+        }
+    }
+
+    func testDetectsBankAndCardDetails() {
+        let input = """
+        IBAN: SA0380000000608010167519
+        Account: 608010167519
+        Routing Number: 021000021
+        SWIFT: RJHISARI
+        Card Number: 4111 1111 1111 1111
+        Card Expiry: 12/28
+        CVV: 123
+        """
+        for kind: SensitiveKind in [.iban, .bankAccount, .routing, .swift,
+                                    .card, .cardExpiry, .cvv] {
+            XCTAssertTrue(hasKind(kind, in: input), "missing \(kind)")
+        }
+    }
+
+    func testDetectsFilePolicyVehicleAndWorkKinds() {
+        let input = """
+        Patient File: MED-998877
+        Insurance Policy: POL-556677
+        Vehicle Plate: ABC 1234
+        VIN: 1HGCM82633A123456
+        Employee ID: EMP-445566
+        Student ID: STU-778899
+        """
+        for kind: SensitiveKind in [.medicalFile, .insurancePolicy, .plate,
+                                    .vin, .employeeId, .studentId] {
+            XCTAssertTrue(hasKind(kind, in: input), "missing \(kind)")
+        }
+    }
+
+    func testDetectsUSAndSecretKinds() {
+        let input = "SSN: 123-45-6789, call +1 555-123-4567, Password: hunter2secret"
+        XCTAssertTrue(hasKind(.ssn, in: input))
+        XCTAssertTrue(hasKind(.phone, in: input))
+        XCTAssertTrue(hasKind(.secret, in: input))
+    }
+
+    func testDetectsArabicLabeledKinds() {
+        let input = "رقم الهوية: 1098765439\nفصيلة الدم: AB-\nرقم الحساب: 608010167519\nرقم الجوال: 0555950744"
+        for kind: SensitiveKind in [.idNumber, .bloodType, .bankAccount, .phone] {
+            XCTAssertTrue(hasKind(kind, in: input), "missing \(kind)")
+        }
+    }
+
+    func testInvoiceOrdinaryNumbersNotFlagged() {
+        let input = """
+        Invoice No: INV-2026-001
+        Date: 23/12/2026
+        Total: 199.99 SAR
+        Tax: 26.09 SAR
+        Quantity: 3
+        """
+        XCTAssertTrue(SensitiveShield.detect(in: input).isEmpty)
+    }
+
     func testFindingsHaveNonEmptyText() {
         let input = "Email ahmed@example.com or call +966551234567."
         for finding in SensitiveShield.detect(in: input) {
@@ -207,5 +281,166 @@ final class PasscodeHasherTests: XCTestCase {
     func testHashDoesNotContainPlainPasscode() {
         let hash = PasscodeHasher.hash("123456", salt: saltA)
         XCTAssertNotEqual(hash, Data("123456".utf8))
+    }
+}
+
+// MARK: - Shield placement geometry
+
+final class ShieldPlacementTests: XCTestCase {
+
+    func testVisionBoxConvertsToTopLeft() {
+        // Vision: origin bottom-left. A line near the top of the page has
+        // a high maxY and must land at a small top-left y.
+        let box = CGRect(x: 0.1, y: 0.80, width: 0.4, height: 0.03)
+        let r = SensitiveShield.topLeftRect(fromVisionBox: box)
+        XCTAssertEqual(r.minX, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(r.minY, 0.17, accuracy: 0.0001)
+        XCTAssertEqual(r.width, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(r.height, 0.03, accuracy: 0.0001)
+    }
+
+    func testPDFBoundsConvertToTopLeft() {
+        // A4 page, value near the bottom in PDF coordinates (low y)
+        // must land near the bottom in top-left coordinates (high y),
+        // not stacked at the top.
+        let page = CGRect(x: 0, y: 0, width: 595.2, height: 841.8)
+        let bounds = CGRect(x: 59.52, y: 84.18, width: 119.04, height: 16.836)
+        let r = SensitiveShield.topLeftRect(fromPDFBounds: bounds, pageBounds: page, rotation: 0)
+        XCTAssertEqual(r.minX, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(r.minY, 0.88, accuracy: 0.0001)
+        XCTAssertEqual(r.width, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(r.height, 0.02, accuracy: 0.0001)
+    }
+
+    func testPDFBoundsRespectPageOriginAndRotation180() {
+        let page = CGRect(x: 10, y: 20, width: 200, height: 400)
+        let bounds = CGRect(x: 30, y: 60, width: 40, height: 20)
+        let r = SensitiveShield.topLeftRect(fromPDFBounds: bounds, pageBounds: page, rotation: 180)
+        XCTAssertEqual(r.minX, 0.7, accuracy: 0.0001)
+        XCTAssertEqual(r.minY, 0.1, accuracy: 0.0001)
+    }
+
+    func testPaddedCoversAndClamps() {
+        let r = SensitiveShield.padded(CGRect(x: 0.0, y: 0.5, width: 0.2, height: 0.02))
+        XCTAssertEqual(r.minX, 0, accuracy: 0.0001)
+        XCTAssertLessThan(r.minY, 0.5)
+        XCTAssertGreaterThan(r.maxX, 0.2)
+        XCTAssertGreaterThan(r.maxY, 0.52)
+        XCTAssertLessThanOrEqual(r.maxX, 1)
+        XCTAssertLessThanOrEqual(r.maxY, 1)
+    }
+
+    func testLineContainsIgnoresSpacingAndPunctuation() {
+        XCTAssertTrue(SensitiveShield.lineContains("IBAN: SA03 8000 0000 6080 1016 7519",
+                                                   value: "SA0380000000608010167519"))
+        XCTAssertTrue(SensitiveShield.lineContains("Email: test@example.com",
+                                                   value: "test@example.com"))
+        XCTAssertTrue(SensitiveShield.lineContains("Phone 0555950744",
+                                                   value: "0555950744"))
+        XCTAssertFalse(SensitiveShield.lineContains("Total: 199.99 SAR",
+                                                    value: "test@example.com"))
+    }
+
+    func testPaddedStaysTightToValue() {
+        // Block must stay the size of the value: small padding only,
+        // never merging into neighbouring lines.
+        let r = SensitiveShield.padded(CGRect(x: 0.6, y: 0.2, width: 0.1, height: 0.02))
+        XCTAssertGreaterThan(r.minX, 0.59)
+        XCTAssertLessThan(r.maxX, 0.71)
+        XCTAssertGreaterThan(r.minY, 0.195)
+        XCTAssertLessThan(r.maxY, 0.225)
+        XCTAssertLessThan(r.height, 0.03)
+    }
+
+    func testDedupedRectsKeepOccurrencesDropDuplicates() {
+        let a = CGRect(x: 0.66, y: 0.17, width: 0.05, height: 0.028)
+        let dup = CGRect(x: 0.662, y: 0.171, width: 0.05, height: 0.028)
+        let other = CGRect(x: 0.52, y: 0.30, width: 0.09, height: 0.03)
+        let kept = SensitiveShield.dedupedRects([a, dup, other])
+        XCTAssertEqual(kept.count, 2)
+    }
+
+    func testProportionalRectEnglishValueOnly() {
+        let line = CGRect(x: 0.084, y: 0.207, width: 0.36, height: 0.021)
+        let r = SensitiveShield.proportionalRect(
+            lineRect: line, lineText: "IBAN: SA0380000000608010167519",
+            value: "SA0380000000608010167519")!
+        // Value segment only: starts after the label, ends at line end,
+        // height exactly the line height.
+        XCTAssertGreaterThan(r.minX, line.minX + 0.03)
+        XCTAssertEqual(r.maxX, line.maxX, accuracy: 0.01)
+        XCTAssertEqual(r.height, line.height, accuracy: 0.0001)
+        XCTAssertLessThan(r.width, line.width)
+    }
+
+    func testProportionalRectArabicValueOnly() {
+        let line = CGRect(x: 0.52, y: 0.21, width: 0.40, height: 0.028)
+        let r = SensitiveShield.proportionalRect(
+            lineRect: line, lineText: "الآيبان: SA0380000000608010167519",
+            value: "SA0380000000608010167519")!
+        // RTL: value sits on the left of the Arabic label.
+        XCTAssertEqual(r.minX, line.minX, accuracy: 0.01)
+        XCTAssertLessThan(r.maxX, line.maxX - 0.05)
+        XCTAssertEqual(r.height, line.height, accuracy: 0.0001)
+    }
+
+    func testDedupedFindingsKeepFullValueOverFragment() {
+        let fragment = SensitiveFinding(kind: .nationalAddress, text: "2929",
+                                        range: NSRange(location: 0, length: 4))
+        let full = SensitiveFinding(kind: .nationalAddress, text: "RRRD2929",
+                                    range: NSRange(location: 10, length: 8))
+        let kept = SensitiveShield.dedupedFindings([fragment, full])
+        XCTAssertEqual(kept.map(\.text), ["RRRD2929"])
+    }
+
+    func testLineContainsFragmentMatchesPartialBidiValue() {
+        XCTAssertTrue(SensitiveShield.lineContainsFragment(
+            "الآيبان: SA0380000000608010167519", value: "0380000000608010167519"))
+        XCTAssertFalse(SensitiveShield.lineContainsFragment(
+            "Total: 199.99 SAR", value: "SA0380000000608010167519"))
+    }
+
+    func testSearchVariantsCoverPhoneAndIBANForms() {
+        let phone = PDFService.searchVariants(of: "0555950744")
+        XCTAssertTrue(phone.contains("+966555950744"))
+        let iban = PDFService.searchVariants(of: "SA0380000000608010167519")
+        XCTAssertTrue(iban.contains("SA03 8000 0000 6080 1016 7519"))
+    }
+
+    func testDedupedRectsKeepTightBoxOverHugeParagraphBox() {
+        // Regression: huge OCR paragraph box (topmost) used to win and
+        // the exact value box was dropped as its duplicate.
+        let huge = CGRect(x: 0.08, y: 0.09, width: 0.32, height: 0.12)
+        let tight = CGRect(x: 0.20, y: 0.093, width: 0.12, height: 0.021)
+        let kept = SensitiveShield.dedupedRects([huge, tight])
+        XCTAssertEqual(kept, [tight])
+    }
+
+    func testCappedLimitsHeightToOneLine() {
+        let r = SensitiveShield.capped(CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.12))
+        XCTAssertLessThanOrEqual(r.height, 0.05)
+        XCTAssertEqual(r.midY, 0.16, accuracy: 0.0001)
+        let line = SensitiveShield.capped(CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.021))
+        XCTAssertEqual(line.height, 0.021, accuracy: 0.0001)
+    }
+
+    func testPaddedHeightWithinOnePointTwoLine() {
+        let r = SensitiveShield.padded(CGRect(x: 0.2, y: 0.435, width: 0.129, height: 0.021))
+        XCTAssertLessThanOrEqual(r.height, 0.021 * 1.2)
+        XCTAssertLessThan(r.minX, 0.2)
+        XCTAssertGreaterThan(r.maxX, 0.329)
+    }
+
+    func testProportionalRectMultiLineObservationCappedToOneRow() {
+        // Paragraph observation spanning ~4 lines: block must be one
+        // row high, not the whole paragraph.
+        let para = CGRect(x: 0.084, y: 0.09, width: 0.36, height: 0.15)
+        let r = SensitiveShield.proportionalRect(
+            lineRect: para,
+            lineText: "National ID: 1234567890 Iqama: 2345678901 Passport: X1234567 IBAN: SA0380000000608010167519",
+            value: "X1234567")!
+        XCTAssertLessThan(r.height, 0.04)
+        XCTAssertGreaterThan(r.minY, para.minY)
+        XCTAssertLessThan(r.maxY, para.maxY)
     }
 }

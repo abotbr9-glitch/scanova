@@ -81,6 +81,163 @@ enum PDFService {
         }
     }
 
+    // MARK: Locating sensitive values on the page (shield redaction)
+
+    struct LocatedRect: Equatable {
+        var pageIndex: Int
+        var rect: CGRect   // normalized 0...1, origin top-left
+    }
+
+    /// Text spellings worth searching for one detected value: as detected,
+    /// without spaces, grouped in fours (IBAN/card), and Saudi phone forms.
+    static func searchVariants(of value: String) -> [String] {
+        var variants: [String] = [value]
+        let compact = value.filter { !$0.isWhitespace }
+        variants.append(compact)
+        if compact.count > 8 {
+            var grouped = ""
+            for (i, ch) in compact.enumerated() {
+                if i > 0, i % 4 == 0 { grouped += " " }
+                grouped.append(ch)
+            }
+            variants.append(grouped)
+        }
+        let digits = value.filter(\.isNumber)
+        if digits.hasPrefix("966"), digits.count == 12 {
+            variants.append("+" + digits)
+            variants.append("0" + String(digits.dropFirst(3)))
+        } else if digits.hasPrefix("05"), digits.count == 10 {
+            variants.append("+966" + String(digits.dropFirst()))
+            variants.append("966" + String(digits.dropFirst()))
+        }
+        var seen = Set<String>()
+        return variants.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// Every on-page occurrence of `value` in the PDF text layer,
+    /// with EXACT bounds: the selection bounds of that one hit, or
+    /// the union of the character bounds of that hit's own characters
+    /// on one line. Never expanded to the surrounding token, never
+    /// unioned across hits or lines — that produced blocks covering
+    /// labels and neighbouring lines.
+    static func textLocations(of value: String, in data: Data) -> [LocatedRect] {
+        guard let doc = PDFDocument(data: data) else { return [] }
+        var found: [LocatedRect] = []
+        for variant in searchVariants(of: value) {
+            for selection in doc.findString(variant, withOptions: [.caseInsensitive]) {
+                for page in selection.pages {
+                    let index = doc.index(for: page)
+                    guard index != NSNotFound else { continue }
+                    let pageBounds = page.bounds(for: .mediaBox)
+                    guard pageBounds.height > 0 else { continue }
+                    var bounds = selection.bounds(for: page)
+                    // Refine with this hit's own character bounds when
+                    // they are sane (single-line height): bidi values
+                    // can have selection bounds covering only part of
+                    // the value. Characters on other lines are ignored.
+                    if let pageText = page.string as NSString? {
+                        let hit = pageText.range(of: variant, options: .caseInsensitive)
+                        if hit.location != NSNotFound {
+                            var chars: [CGRect] = []
+                            for i in hit.location..<(hit.location + hit.length) {
+                                let cb = page.characterBounds(at: i)
+                                if cb.width > 0, cb.height > 0,
+                                   cb.height / pageBounds.height <= 0.06 {
+                                    chars.append(cb)
+                                }
+                            }
+                            if let first = chars.first {
+                                let sameLine = chars.filter {
+                                    abs($0.midY - first.midY) <= max(first.height, $0.height)
+                                }
+                                if !sameLine.isEmpty {
+                                    bounds = sameLine.dropFirst()
+                                        .reduce(first) { $0.union($1) }
+                                }
+                            }
+                        }
+                    }
+                    guard bounds.width > 0, bounds.height > 0,
+                          bounds.height / pageBounds.height <= 0.06,
+                          bounds.width / pageBounds.width <= 0.85 else { continue }
+                    let rect = SensitiveShield.capped(SensitiveShield.topLeftRect(
+                        fromPDFBounds: bounds, pageBounds: pageBounds,
+                        rotation: page.rotation))
+                    let located = LocatedRect(pageIndex: index, rect: rect)
+                    if !found.contains(where: {
+                        $0.pageIndex == located.pageIndex &&
+                        abs($0.rect.minX - rect.minX) < 0.002 &&
+                        abs($0.rect.minY - rect.minY) < 0.002
+                    }) { found.append(located) }
+                }
+            }
+            if !found.isEmpty { break }
+        }
+        return found
+    }
+
+    /// Locate every value, preferring EXACT PDF text-layer bounds.
+    /// OCR substring boxes are a fallback only for values the text
+    /// layer cannot place (scanned pages, broken bidi layers) —
+    /// mixing both sources let a huge OCR paragraph box win over
+    /// the exact box. Blocks stay the size of the value.
+    /// Values returned in `missing` could not be placed and must not be
+    /// silently left exposed.
+    static func locate(values: [String], in data: Data) async
+        -> (located: [String: [LocatedRect]], missing: [String]) {
+        let images = pageImages(from: data, maxDimension: 2000)
+        var linesByPage: [[OCRService.RecognizedLine]] = []
+        for image in images {
+            linesByPage.append(await OCRService.recognizeLines(image: image))
+        }
+        var located: [String: [LocatedRect]] = [:]
+        var missing: [String] = []
+        for value in values {
+            var hits = textLocations(of: value, in: data)
+            // OCR fallback per page: a value placed exactly by the
+            // text layer on one page may still sit on another page
+            // whose layer is broken (Arabic IBAN/password), where
+            // only OCR can place it. Pages already placed exactly
+            // never get OCR boxes.
+            let exactPages = Set(hits.map(\.pageIndex))
+            if exactPages.count < linesByPage.count {
+                for (index, lines) in linesByPage.enumerated()
+                where !exactPages.contains(index) {
+                    for line in lines {
+                        if let rect = OCRService.rect(of: value, in: line) {
+                            hits.append(LocatedRect(pageIndex: index,
+                                                    rect: SensitiveShield.capped(rect)))
+                        }
+                    }
+                }
+            }
+            guard !hits.isEmpty else { missing.append(value); continue }
+            // Keep tight per-occurrence blocks; never union sources
+            // into a wider block (that produced whole-line/page
+            // over-redaction). Near-duplicates of one occurrence drop.
+            var kept: [LocatedRect] = []
+            for page in Set(hits.map(\.pageIndex)).sorted() {
+                let rects = hits.filter { $0.pageIndex == page }.map(\.rect)
+                kept += SensitiveShield.dedupedRects(rects)
+                    .map { LocatedRect(pageIndex: page, rect: $0) }
+            }
+            located[value] = kept
+        }
+        return (located, missing)
+    }
+
+    /// OCR text of every page, for shield detection on imported PDFs that
+    /// carry no extractable text.
+    static func ocrText(of data: Data) async -> String {
+        var pages: [String] = []
+        for image in pageImages(from: data, maxDimension: 2000) {
+            let lines = await OCRService.recognizeLines(image: image)
+            pages.append(lines.sorted { $0.rect.minY < $1.rect.minY }
+                .map(\.text).joined(separator: "\n"))
+        }
+        return pages.joined(separator: "\n")
+    }
+
     // MARK: Page operations
     static func merge(pdfs: [Data]) -> Data? {
         let out = PDFDocument()

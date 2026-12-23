@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "SCANOVA",
+    "slug": "scanova",
+    "owner": "sultangos-team",
+    "version": "1.0.0",
+    "ios": {
+      "bundleIdentifier": "com.sultan509.scanova",
+      "buildNumber": "2612230346",
+      "supportsTablet": false
+    },
+    "extra": {
+      "eas": {
+        "projectId": "2da15a2a-8a9f-4e0a-a2a9-d87b2c103651"
+      }
+    }
+  }
+}
