@@ -193,26 +193,27 @@ struct SignaturePadView: View {
         }
     }
     private func render() -> UIImage? {
-        let size = CGSize(width: 600, height: 220)
         let all = lines.flatMap { $0 }
         guard let minX = all.map(\.x).min(), let maxX = all.map(\.x).max(),
               let minY = all.map(\.y).min(), let maxY = all.map(\.y).max() else { return nil }
-        // Scale drawing (canvas ~ screen width) into export size, preserving aspect.
-        let scaleX = size.width / max(1, maxX - minX + 40)
-        let scaleY = size.height / max(1, maxY - minY + 40)
-        let scale = min(scaleX, scaleY)
-        return UIGraphicsImageRenderer(size: size).image { ctx in
+        // Tight-crop to the ink bounds (+pad) so the image centre IS the ink
+        // centre: tap placement then lands the visible signature on the tap.
+        let pad: CGFloat = 12
+        let size = CGSize(width: max(1, maxX - minX + pad * 2),
+                          height: max(1, maxY - minY + pad * 2))
+        let scale: CGFloat = 3
+        return UIGraphicsImageRenderer(size: CGSize(width: size.width * scale, height: size.height * scale)).image { ctx in
             UIColor.clear.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
             let cg = ctx.cgContext
             cg.setStrokeColor(UIColor(red: 0.04, green: 0.10, blue: 0.24, alpha: 1).cgColor)
-            cg.setLineWidth(4); cg.setLineCap(.round); cg.setLineJoin(.round)
+            cg.setLineWidth(9); cg.setLineCap(.round); cg.setLineJoin(.round)
             for line in lines where line.count > 1 {
                 cg.beginPath()
-                cg.move(to: CGPoint(x: (line[0].x - minX + 20) * scale,
-                                    y: (line[0].y - minY + 20) * scale))
+                cg.move(to: CGPoint(x: (line[0].x - minX + pad) * scale,
+                                    y: (line[0].y - minY + pad) * scale))
                 for point in line.dropFirst() {
-                    cg.addLine(to: CGPoint(x: (point.x - minX + 20) * scale,
-                                           y: (point.y - minY + 20) * scale))
+                    cg.addLine(to: CGPoint(x: (point.x - minX + pad) * scale,
+                                           y: (point.y - minY + pad) * scale))
                 }
                 cg.strokePath()
             }
@@ -243,17 +244,19 @@ struct SignDocumentView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
                             ForEach(store.signatures) { item in
-                                VStack {
-                                    if let image = store.signatureImage(item) {
-                                        Image(uiImage: image).resizable().scaledToFit()
-                                            .frame(width: 120, height: 50)
-                                            .background(Color.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                                            .overlay(RoundedRectangle(cornerRadius: 10)
-                                                .stroke(selected?.id == item.id ? Theme.sky : .clear, lineWidth: 3))
+                                Button { selected = item } label: {
+                                    VStack {
+                                        if let image = store.signatureImage(item) {
+                                            Image(uiImage: image).resizable().scaledToFit()
+                                                .frame(width: 120, height: 50)
+                                                .background(Color.white)
+                                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                                .overlay(RoundedRectangle(cornerRadius: 10)
+                                                    .stroke(selected?.id == item.id ? Theme.sky : .clear, lineWidth: 3))
+                                        }
+                                        Text(item.name).font(.caption)
                                     }
-                                    Text(item.name).font(.caption)
-                                }.onTapGesture { selected = item }
+                                }.buttonStyle(.plain)
                                 .contextMenu {
                                     Button(role: .destructive) { store.deleteSignature(item.id) } label: {
                                         Label(l.s("حذف", "Delete"), systemImage: "trash") }
@@ -269,20 +272,30 @@ struct SignDocumentView: View {
                     }
                     if let doc, let image = store.pageImages(for: doc).first {
                         GeometryReader { geo in
+                            // Actual on-screen rect of the aspect-fit page inside geo.
+                            // Tap and preview are both mapped through this rect (not the
+                            // full frame), and forced LTR so RTL does not mirror x:
+                            // the signature lands exactly where the finger taps.
+                            let pageRect = Self.aspectFitRect(imageSize: image.size, in: geo.size)
                             ZStack {
                                 Image(uiImage: image).resizable().scaledToFit()
-                                if let selected, let sig = store.signatureImage(selected) {
-                                    Image(uiImage: sig).resizable().scaledToFit()
-                                        .frame(width: geo.size.width * 0.35 * scale)
-                                        .position(x: position.x * geo.size.width,
-                                                  y: position.y * geo.size.height)
+                                if let selected, let raw = store.signatureImage(selected) {
+                                    let sig = Self.trimmed(raw)
+                                    Image(uiImage: sig).resizable()
+                                        .frame(width: pageRect.width * 0.35 * scale,
+                                               height: pageRect.width * 0.35 * scale
+                                                   * sig.size.height / max(1, sig.size.width))
+                                        .position(x: pageRect.minX + position.x * pageRect.width,
+                                                  y: pageRect.minY + position.y * pageRect.height)
                                 }
                             }.contentShape(Rectangle())
                             .onTapGesture { location in
-                                position = CGPoint(x: location.x / geo.size.width,
-                                                   y: location.y / geo.size.height)
+                                position = CGPoint(
+                                    x: min(1, max(0, (location.x - pageRect.minX) / pageRect.width)),
+                                    y: min(1, max(0, (location.y - pageRect.minY) / pageRect.height)))
                             }
                         }.frame(height: 420)
+                        .environment(\.layoutDirection, .leftToRight)
                     }
                     HStack { Text(l.s("الحجم", "Size")).font(.caption)
                         Slider(value: $scale, in: 0.5...2) }
@@ -305,14 +318,54 @@ struct SignDocumentView: View {
             }
         }
     }
+    static func aspectFitRect(imageSize: CGSize, in container: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else {
+            return CGRect(origin: .zero, size: container)
+        }
+        let scale = min(container.width / imageSize.width,
+                        container.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale,
+                          height: imageSize.height * scale)
+        return CGRect(x: (container.width - size.width) / 2,
+                      y: (container.height - size.height) / 2,
+                      width: size.width, height: size.height)
+    }
+    /// Crop transparent margins (signatures saved before tight-crop) so the
+    /// image centre equals the ink centre.
+    static func trimmed(_ image: UIImage) -> UIImage {
+        guard let cg = image.cgImage, let data = cg.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(data) else { return image }
+        let w = cg.width, h = cg.height, bpp = cg.bitsPerPixel / 8
+        guard bpp >= 4, cg.bytesPerRow >= w * bpp else { return image }
+        var minX = w, maxX = -1, minY = h, maxY = -1
+        for y in 0..<h { for x in 0..<w {
+            if bytes[y * cg.bytesPerRow + x * bpp + 3] > 10 {
+                if x < minX { minX = x }; if x > maxX { maxX = x }
+                if y < minY { minY = y }; if y > maxY { maxY = y }
+            }
+        } }
+        guard maxX >= minX, maxY >= minY,
+              let cropped = cg.cropping(to: CGRect(x: minX, y: minY,
+                  width: maxX - minX + 1, height: maxY - minY + 1)) else { return image }
+        return UIImage(cgImage: cropped, scale: image.scale, orientation: .up)
+    }
+    /// Normalized rect centred exactly on the tap, height from real aspects.
+    static func signatureRect(center: CGPoint, scale: Double,
+                              sigSize: CGSize, pageSize: CGSize) -> CGRect {
+        let w = 0.35 * scale
+        let h = w * Double(sigSize.height / max(1, sigSize.width))
+                  / Double(max(1, pageSize.height) / max(1, pageSize.width))
+        return CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
+    }
     private func sign() {
         guard let doc, let data = store.data(for: doc), let selected,
-              let sig = store.signatureImage(selected) else { return }
+              let raw = store.signatureImage(selected),
+              let page = store.pageImages(for: doc).first else { return }
+        let sig = Self.trimmed(raw)
+        let rect = Self.signatureRect(center: position, scale: scale,
+                                      sigSize: sig.size, pageSize: page.size)
         var overlays: [PDFService.Overlay] = [
-            .init(pageIndex: 0,
-                  rect: CGRect(x: position.x - 0.175 * scale, y: position.y - 0.05 * scale,
-                               width: 0.35 * scale, height: 0.1 * scale),
-                  kind: .image(sig))
+            .init(pageIndex: 0, rect: rect, kind: .image(sig))
         ]
         var caption = signerName
         if addDate {
@@ -321,7 +374,7 @@ struct SignDocumentView: View {
         }
         if !caption.isEmpty {
             overlays.append(.init(pageIndex: 0,
-                rect: CGRect(x: position.x - 0.175 * scale, y: position.y + 0.05 * scale,
+                rect: CGRect(x: rect.minX, y: rect.maxY + 0.005,
                              width: 0.4, height: 0.04),
                 kind: .text(caption, .black, 12)))
         }
