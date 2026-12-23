@@ -548,4 +548,17 @@ final class ShieldEditStateTests: XCTestCase {
             fromNotes: SensitiveShield.originalMarker(id)), id)
         XCTAssertNil(SensitiveShield.originalID(fromNotes: "plain note"))
     }
+
+    func testSignatureRectCenteredOnTap() {
+        for center in [CGPoint(x: 0.2, y: 0.3), CGPoint(x: 0.55, y: 0.82)] {
+            for scale in [0.5, 1.0, 2.0] {
+                let r = SignDocumentView.signatureRect(
+                    center: center, scale: scale,
+                    sigSize: CGSize(width: 300, height: 80),
+                    pageSize: CGSize(width: 1240, height: 1754))
+                XCTAssertEqual(r.midX, center.x, accuracy: 0.0001)
+                XCTAssertEqual(r.midY, center.y, accuracy: 0.0001)
+            }
+        }
+    }
 }
