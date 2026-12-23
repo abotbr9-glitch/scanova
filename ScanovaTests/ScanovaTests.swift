@@ -520,4 +520,32 @@ final class ShieldEditStateTests: XCTestCase {
         XCTAssertEqual(r.width, 0.3 * pageW, accuracy: 0.001)
         XCTAssertLessThan(r.maxX, 360)
     }
+
+    func testUncheckRemovesAllRectsOfSameValue() {
+        // Same value under two kinds + overlapping fragment: unchecking
+        // one must uncheck the group so the value shows fully.
+        let a = SensitiveFinding(kind: .idNumber, text: "1234567890", range: NSRange(location: 0, length: 10))
+        let b = SensitiveFinding(kind: .bankAccount, text: "1234567890", range: NSRange(location: 20, length: 10))
+        let c = SensitiveFinding(kind: .secret, text: "456789", range: NSRange(location: 40, length: 6))
+        let d = SensitiveFinding(kind: .email, text: "a@b.com", range: NSRange(location: 60, length: 7))
+        let located: [String: [PDFService.LocatedRect]] = [
+            "1234567890": [.init(pageIndex: 0, rect: CGRect(x: 0.2, y: 0.1, width: 0.15, height: 0.02))],
+            "456789": [.init(pageIndex: 0, rect: CGRect(x: 0.26, y: 0.1, width: 0.09, height: 0.02))],
+            "a@b.com": [.init(pageIndex: 0, rect: CGRect(x: 0.2, y: 0.3, width: 0.1, height: 0.02))],
+        ]
+        let group = SensitiveShield.groupedFindingIDs(for: a, findings: [a, b, c, d], located: located)
+        XCTAssertEqual(Set(group), [a.id, b.id, c.id])
+        var state = ShieldEditState()
+        state.selectAll([a.id, b.id, c.id, d.id])
+        state.toggleGroup(group)
+        XCTAssertEqual(state.chosen, [d.id]) // value fully visible
+        state.toggleGroup(group)
+        XCTAssertEqual(state.chosen, [a.id, b.id, c.id, d.id]) // fully covered again
+    }
+    func testOriginalMarkerRoundTrip() {
+        let id = UUID()
+        XCTAssertEqual(SensitiveShield.originalID(
+            fromNotes: SensitiveShield.originalMarker(id)), id)
+        XCTAssertNil(SensitiveShield.originalID(fromNotes: "plain note"))
+    }
 }
