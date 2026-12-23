@@ -149,6 +149,19 @@ final class SensitiveShieldTests: XCTestCase {
         }
     }
 
+    func testArabicIndicDigitsAcrossSensitiveBankAndContactFields() {
+        let input = """
+        رقم الحساب: ٦٠٨٠١٠١٦٧٥١٩
+        رقم التوجيه: ٠٢١٠٠٠٠٢١
+        رقم ضريبي: ٣٠٠١٢٣٤٥٦٧٠٠٠٠٣
+        رقم الهاتف الثابت: ٠١١٢٣٤٥٦٧٨
+        تاريخ انتهاء: ١٢/٢٨
+        """
+        for kind: SensitiveKind in [.bankAccount, .routing, .taxNumber, .phone, .cardExpiry] {
+            XCTAssertTrue(hasKind(kind, in: input), "missing Arabic-digit value for \\(kind)")
+        }
+    }
+
     func testArabicExpandedExpiryAndResidentialLabels() {
         let input = """
         تاريخ انتهاء: ١٢/٢٨
