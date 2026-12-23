@@ -355,10 +355,42 @@ struct ShieldView: View {
                     Button(l.s("تراجع", "Undo")) { edit.undo() }.disabled(!edit.canUndo)
                     Button(l.s("إعادة", "Redo")) { edit.redo() }.disabled(!edit.canRedo)
                 }.font(.caption)
-                HStack(spacing: 14) {
-                    Toggle(l.s("الأصلي", "Original"), isOn: $showOriginal)
-                    Toggle(l.s("حجب يدوي: اسحب فوق القيمة", "Manual: drag over the value"), isOn: $manualMode)
-                }.font(.caption)
+                HStack(spacing: 8) {
+                    Button {
+                        showOriginal = false
+                    } label: {
+                        Label(l.s("عرض المحجوب", "Show redacted"), systemImage: "eye.slash.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(showOriginal ? Color.gray : Theme.sky)
+                    Button {
+                        showOriginal = true
+                    } label: {
+                        Label(l.s("عرض الأصلي", "Show original"), systemImage: "eye.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(showOriginal ? Theme.sky : Color.gray)
+                }.font(.subheadline.bold())
+                Button {
+                    manualMode.toggle()
+                    if manualMode { showOriginal = false }
+                } label: {
+                    Label(manualMode
+                          ? l.s("إنهاء الحجب اليدوي", "Finish manual redaction")
+                          : l.s("حجب يدوي: أضغط هنا ثم اسحب بإصبعك فوق القيمة", "Manual redaction: tap here, then drag over the value"),
+                          systemImage: "hand.draw.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(manualMode ? Theme.warning : Theme.sky)
+                .font(.subheadline.bold())
+                if manualMode {
+                    Text(l.s("الحجب اليدوي يعمل الآن: اسحب بإصبعك فوق القيمة في الصورة أعلاه، وسيظهر مربع أسود فوقها. اضغط «إنهاء الحجب اليدوي» إذا خلصت.",
+                             "Manual redaction is on: drag your finger over the value in the preview above and a black box will cover it. Tap “Finish manual redaction” when done."))
+                        .font(.caption).foregroundStyle(Theme.warning)
+                }
                 if pages.count > 1 {
                     Stepper(l.s("صفحة \(pageIndex + 1) من \(pages.count)", "Page \(pageIndex + 1) of \(pages.count)"),
                             value: $pageIndex, in: 0...(pages.count - 1)).font(.caption)
@@ -387,6 +419,7 @@ struct ShieldView: View {
         .sheet(isPresented: $pickDoc) {
             DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { picked in
                 doc = picked; findings = []; located = [:]; edit = ShieldEditState(); pageIndex = 0
+                showOriginal = false; manualMode = false
                 Task { await scan(picked) }
             }
         }
