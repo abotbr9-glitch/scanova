@@ -443,4 +443,29 @@ final class ShieldPlacementTests: XCTestCase {
         XCTAssertGreaterThan(r.minY, para.minY)
         XCTAssertLessThan(r.maxY, para.maxY)
     }
+    func testPlausibleRejectsFullLineStripForShortValue() {
+        // Regression (build 2612231628): Vision substring box from a
+        // multi-line observation was a full-width strip covering the
+        // label. It must be rejected for a short value.
+        let strip = CGRect(x: 0.084, y: 0.10, width: 0.50, height: 0.025)
+        XCTAssertFalse(SensitiveShield.isPlausible(strip, value: "123"))
+        XCTAssertFalse(SensitiveShield.isPlausible(strip, value: "X1234567"))
+        let tight = CGRect(x: 0.20, y: 0.10, width: 0.12, height: 0.021)
+        XCTAssertTrue(SensitiveShield.isPlausible(tight, value: "1234567890"))
+        let iban = CGRect(x: 0.148, y: 0.207, width: 0.296, height: 0.021)
+        XCTAssertTrue(SensitiveShield.isPlausible(iban, value: "SA0380000000608010167519"))
+        let paragraph = CGRect(x: 0.08, y: 0.09, width: 0.36, height: 0.15)
+        XCTAssertFalse(SensitiveShield.isPlausible(paragraph, value: "1234567890"))
+    }
+
+    func testProportionalRectExpandsToPlausibleWidth() {
+        // Arabic email: proportion alone understates width; block
+        // must still cover the whole value, anchored away from label.
+        let line = CGRect(x: 0.30, y: 0.29, width: 0.62, height: 0.028)
+        let r = SensitiveShield.proportionalRect(
+            lineRect: line, lineText: "البريد الإلكتروني: secret@example.com",
+            value: "secret@example.com")!
+        XCTAssertGreaterThanOrEqual(r.width, 18 * 0.028 * 0.5 - 0.001)
+        XCTAssertLessThan(r.maxX, line.maxX - 0.05)
+    }
 }
