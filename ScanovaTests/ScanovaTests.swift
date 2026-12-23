@@ -144,6 +144,8 @@ final class SensitiveShieldTests: XCTestCase {
         XCTAssertTrue(findings.contains { $0.kind == .commercialRegister && $0.text == "1010 123456" })
         XCTAssertTrue(findings.contains { $0.kind == .secret && $0.text == "456789" })
         XCTAssertTrue(findings.contains { $0.kind == .email && $0.text == "sultan.test@example.com" })
+        XCTAssertFalse(hasKind(.idNumber, in: "National ID: 12345678901"))
+        XCTAssertFalse(hasKind(.iqama, in: "Iqama: 23456789012"))
     }
 
     func testPartialOCRRangeIsOptInOnly() {
