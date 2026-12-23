@@ -537,7 +537,7 @@ struct ShieldView: View {
         if let data = store.data(for: picked) {
             pages = PDFService.pageImages(from: data, maxDimension: 1400)
             let layer = PDFService.extractText(from: data)
-            let ocr = await PDFService.ocrText(of: data)
+            let ocr = await PDFService.ocrRowText(of: data)
             text = [text, layer, ocr].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 .joined(separator: "\n")
             findings = SensitiveShield.dedupedFindings(SensitiveShield.detect(in: text))
