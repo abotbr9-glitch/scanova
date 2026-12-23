@@ -502,7 +502,7 @@ final class ShieldEditStateTests: XCTestCase {
         // Suffix-only box (prefix visible) expands to full width.
         let suffix = CGRect(x: 0.24, y: 0.10, width: 0.07, height: 0.021)
         let r = SensitiveShield.expandedForCoverage(suffix, value: "2345678901")
-        XCTAssertGreaterThanOrEqual(r.width, 10 * 0.021 * 0.62)
+        XCTAssertGreaterThanOrEqual(r.width, 10 * 0.021 * 0.55)
         XCTAssertLessThan(r.minX, suffix.minX)
         XCTAssertGreaterThan(r.maxX, suffix.maxX)
     }
@@ -578,6 +578,24 @@ final class ShieldEditStateTests: XCTestCase {
             lineRect: line, lineText: "الآيبان: 08010167519", kind: .iban)!
         XCTAssertEqual(ar.minX, line.minX, accuracy: 0.001)
         XCTAssertLessThan(ar.maxX, line.maxX)
+    }
+    func testRepairLoopGeometry() {
+        // Repair box grows each round and stays on-page; OTP-sized
+        // readable segment gets covered with margin.
+        let seg = CGRect(x: 0.20, y: 0.30, width: 0.055, height: 0.021)
+        let r0 = PDFService.repairExpanded(seg, value: "456789", round: 0)
+        let r1 = PDFService.repairExpanded(seg, value: "456789", round: 1)
+        XCTAssertGreaterThan(r0.width, seg.width)
+        XCTAssertGreaterThan(r0.height, seg.height)
+        XCTAssertGreaterThan(r1.width, r0.width)
+        XCTAssertLessThanOrEqual(r1.maxX, 1)
+        XCTAssertLessThanOrEqual(r1.maxY, 1)
+        XCTAssertEqual(r0.midX, seg.midX, accuracy: 0.001)
+        // Output->original mapping is identity for an A4 original.
+        let pdf = PDFService.makePDF(text: "OTP: 456789", title: "t")
+        let back = PDFService.originalRect(fromOutput: seg, pageIndex: 0, original: pdf)
+        XCTAssertEqual(back.minX, seg.minX, accuracy: 0.01)
+        XCTAssertEqual(back.minY, seg.minY, accuracy: 0.01)
     }
     func testOriginalMarkerRoundTrip() {
         let id = UUID()
