@@ -451,6 +451,33 @@ enum SensitiveShield {
 
     // MARK: Placement geometry (normalized 0...1, origin top-left)
 
+    /// Group OCR observations that share the same horizontal table row.
+    /// Only vertical overlap/alignment is used; columns are ordered left-to-right
+    /// so both LTR and RTL label/value order can be recognized without
+    /// estimating a value's position from the label.
+    static func groupedOCRRows(rects: [CGRect]) -> [[Int]] {
+        let ordered = rects.indices.sorted { rects[$0].midY < rects[$1].midY }
+        var rows: [[Int]] = []
+        for index in ordered {
+            let candidate = rects[index]
+            let rowIndex = rows.indices.reversed().first { row in
+                rows[row].contains { otherIndex in
+                    let other = rects[otherIndex]
+                    let overlap = min(other.maxY, candidate.maxY)
+                        - max(other.minY, candidate.minY)
+                    let minHeight = max(0.0001, min(other.height, candidate.height))
+                    let verticalOverlap = overlap > 0 && overlap / minHeight >= 0.45
+                    let alignedCenters = abs(other.midY - candidate.midY)
+                        <= max(other.height, candidate.height) * 0.55
+                    return verticalOverlap || alignedCenters
+                }
+            }
+            if let rowIndex { rows[rowIndex].append(index) }
+            else { rows.append([index]) }
+        }
+        return rows.map { row in row.sorted { rects[$0].minX < rects[$1].minX } }
+    }
+
     /// Vision boxes are normalized with origin bottom-left.
     static func topLeftRect(fromVisionBox box: CGRect) -> CGRect {
         CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
