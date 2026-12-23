@@ -336,6 +336,21 @@ struct ShieldView: View {
             Button { pickDoc = true } label: {
                 Label(doc?.title ?? l.s("اختر مستنداً للفحص", "Choose a document to scan"),
                       systemImage: "shield.lefthalf.filled") }
+            if let doc, let original = originalOf(doc) {
+                Button {
+                    self.doc = original; findings = []; located = [:]
+                    edit = ShieldEditState(); pageIndex = 0; showOriginal = true
+                    Task { await scan(original) }
+                } label: {
+                    Label(l.s("إظهار البيانات الأصلية", "Show original data"), systemImage: "eye.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).tint(Theme.success)
+                .font(.subheadline.bold())
+                Text(l.s("هذه نسخة محجوبة دائماً ولا يمكن فك حجبها؛ الزر يفتح الأصلي المحفوظ بالتطبيق.",
+                         "This copy is permanently redacted and cannot be un-redacted; the button opens the original kept in the app."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if working { HStack { ProgressView(); Text(l.s("جارٍ الفحص وتحديد المواضع…", "Scanning and locating…")) } }
             if !pages.isEmpty { preview }
             if doc != nil && !findings.isEmpty {
@@ -409,7 +424,10 @@ struct ShieldView: View {
                         Text(finding.kind.title(l)).font(.caption).foregroundStyle(.secondary)
                         Text(finding.text).font(.body.monospaced())
                     }
-                }.onTapGesture { edit.toggle(finding.id) }
+                } .onTapGesture {
+                    edit.toggleGroup(SensitiveShield.groupedFindingIDs(
+                        for: finding, findings: findings, located: located))
+                }
             }
             PrimaryButton(title: l.s("حجب المحدد وحفظ نسخة آمنة", "Redact selected & save safe copy"),
                           icon: "eye.slash.fill") { redact() }
@@ -480,6 +498,10 @@ struct ShieldView: View {
         rects += edit.manual.filter { $0.pageIndex == pageIndex }.map(\.rect)
         return rects
     }
+    private func originalOf(_ doc: ScanDocument) -> ScanDocument? {
+        guard let id = SensitiveShield.originalID(fromNotes: doc.notes) else { return nil }
+        return store.documents.first { $0.id == id && !$0.isTrashed }
+    }
     private func scan(_ picked: ScanDocument) async {
         working = true; defer { working = false }
         var text = picked.ocrText
@@ -527,7 +549,11 @@ struct ShieldView: View {
                 message = l.s("فشل التحقق من النسخة المحجوبة، فلم تُحفظ.", "Verification of the redacted copy failed, so it was not saved.")
                 return
             }
-            store.importPDF(data: out, title: doc.title + l.s(" (محجوب)", " (Redacted)"))
+            let copy = store.importPDF(data: out, title: doc.title + l.s(" (محجوب)", " (Redacted)"))
+            store.update(copy.id) {
+                $0.notes = SensitiveShield.originalMarker(doc.id)
+            }
+            self.doc = store.documents.first { $0.id == copy.id } ?? copy
             message = l.s("حُفظت نسخة آمنة منفصلة والأصلي لم يتغير. صفحات مصورة دون طبقة نص، وتم التحقق أن القيم غير قابلة للاستخراج.",
                           "Separate safe copy saved; original unchanged. Image-only pages, verified values are not extractable.")
         }
