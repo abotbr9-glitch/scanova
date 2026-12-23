@@ -16,6 +16,11 @@ struct ScanovaApp: App {
                 .environmentObject(security)
                 .environmentObject(subscriptions)
                 .environment(\.layoutDirection, language == "ar" ? .rightToLeft : .leftToRight)
+                .environment(\.locale, Locale(identifier: language == "ar" ? "ar" : "en"))
+                // Rebuild the whole hierarchy on language change: flipping
+                // layoutDirection on live UIKit-backed views (Form/List)
+                // mirrors their text horizontally.
+                .id(language)
                 .preferredColorScheme(appearance == "dark" ? .dark :
                                       appearance == "light" ? .light : nil)
                 .onChange(of: scenePhase) { _, phase in
