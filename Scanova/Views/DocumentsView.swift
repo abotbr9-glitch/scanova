@@ -15,7 +15,10 @@ struct DocumentsView: View {
 
     private var docs: [ScanDocument] {
         var list = store.active
-        if let folderFilter { list = list.filter { $0.folderID == folderFilter } }
+        if let folderFilter {
+            let name = store.folders.first { $0.id == folderFilter }?.name
+            list = list.filter { $0.folderID == folderFilter || $0.category == name }
+        }
         return store.sorted(list, by: sort)
     }
 
@@ -42,12 +45,15 @@ struct DocumentsView: View {
                                 Image(systemName: selection.contains(doc.id)
                                       ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(Theme.sky)
-                            }
-                            NavigationLink { DocumentDetailView(l: l, documentID: doc.id) } label: {
-                                DocumentRow(l: l, doc: doc)
+                                Button { toggle(doc.id) } label: {
+                                    DocumentRow(l: l, doc: doc)
+                                }.buttonStyle(.plain)
+                            } else {
+                                NavigationLink { DocumentDetailView(l: l, documentID: doc.id) } label: {
+                                    DocumentRow(l: l, doc: doc)
+                                }
                             }
                         }
-                        .onTapGesture { if selecting { toggle(doc.id) } }
                         .swipeActions {
                             Button(role: .destructive) { store.trash([doc.id]) } label: {
                                 Label(l.s("حذف", "Delete"), systemImage: "trash")
