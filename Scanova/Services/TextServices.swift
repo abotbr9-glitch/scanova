@@ -461,7 +461,7 @@ enum SensitiveShield {
         // Small padding only: the block must stay the size of the value.
         // (Generous vertical padding merged neighbouring lines into one
         // giant black column — the over-redaction users rejected.)
-        let dx = max(0.003, rect.width * 0.015)
+        let dx = max(0.006, rect.width * 0.03)
         // Total height stays <= ~1.16x the value/line height, so a
         // block can never merge with the line above or below.
         let dy = rect.height * 0.08
@@ -608,13 +608,48 @@ enum SensitiveShield {
     /// "RRRD2929" from OCR), keeping the full value so the whole thing
     /// is selected and covered.
     static func dedupedFindings(_ findings: [SensitiveFinding]) -> [SensitiveFinding] {
-        let normalized = findings.map { normalizedForMatch($0.text) }
-        return findings.enumerated().filter { i, _ in
-            !normalized.enumerated().contains { j, other in
-                j != i && other.count > normalized[i].count
-                    && other.contains(normalized[i])
+        // Only drop a fragment when a longer finding OF THE SAME KIND
+        // contains it (broken bidi layer "2929" vs full "RRRD2929").
+        // Dropping across kinds silently deleted real findings whose
+        // digits happen to occur inside another value: CVV "123"
+        // inside a password, OTP "456789" inside an ID, SSN digits
+        // inside an ID — all left exposed in build 2612231715.
+        var seen = Set<String>()
+        let unique = findings.filter {
+            seen.insert($0.kind.rawValue + "|" + normalizedForMatch($0.text)).inserted
+        }
+        let normalized = unique.map { normalizedForMatch($0.text) }
+        return unique.enumerated().filter { i, f in
+            !unique.enumerated().contains { j, other in
+                j != i && other.kind == f.kind
+                    && normalized[j].count > normalized[i].count
+                    && normalized[j].contains(normalized[i])
             }
         }.map(\.element)
+    }
+
+    /// Expand a located rect so the WHOLE value is covered even when
+    /// the source box only spans a suffix (character bounds / Vision
+    /// substring boxes dropped leading characters in 2612231715:
+    /// "23", "X12", "SA03", "4111", "secret@" stayed visible).
+    /// Minimum width = chars x 0.52 x line height (digit advance is
+    /// ~0.55-0.65 of font height; height here is line bbox height).
+    /// Expansion is symmetric, then padded; label may lose the
+    /// separating space but never its letters at this magnitude.
+    static func expandedForCoverage(_ rect: CGRect, value: String) -> CGRect {
+        let chars = CGFloat(max(1, value.count))
+        let minWidth = chars * rect.height * 0.68
+        var r = rect
+        if r.width < minWidth {
+            // Anchor the RIGHT edge: the dropped characters are the
+            // leading ones (left side for Latin/digit values, also
+            // when embedded in an Arabic line), the suffix box's
+            // right edge is where the value really ends. Symmetric
+            // expansion left the prefix visible in simulation.
+            r = CGRect(x: r.maxX - minWidth, y: r.minY,
+                       width: minWidth, height: r.height)
+        }
+        return padded(r)
     }
 
     /// Loose comparison for OCR/PDF text: case, spacing, punctuation and
