@@ -374,7 +374,7 @@ enum SensitiveShield {
                 // RTL extraction order: value stored before its label
                 // (e.g. "15000 :الراتب", "998877 :الملف الطبي").
                 "(?i)(?<![A-Za-z0-9])(" + value + ")"
-                    + #"[ \t]*[:：\-]?[ \t]*(?:\(labelAlt))(?![A-Za-z])"#,
+                    + "[ \\t]*[:：\\-]?[ \\t]*(?:" + labelAlt + ")(?![A-Za-z])",
             ]
             for pattern in patterns {
                 guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
