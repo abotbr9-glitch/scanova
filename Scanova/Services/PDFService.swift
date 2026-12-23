@@ -246,6 +246,16 @@ enum PDFService {
         return (located, missing)
     }
 
+    /// Verify a permanent-redaction export: same page count, no
+    /// extractable text at all (rasterized), none of the values present.
+    static func verifyRedacted(_ out: Data, original: Data, values: [String]) -> Bool {
+        guard pageCount(of: out) == pageCount(of: original), pageCount(of: out) > 0 else { return false }
+        let text = extractText(from: out)
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let norm = SensitiveShield.normalizedForMatch(text)
+        return values.allSatisfy { !norm.contains(SensitiveShield.normalizedForMatch($0)) }
+    }
+
     /// OCR text of every page, for shield detection on imported PDFs that
     /// carry no extractable text.
     static func ocrText(of data: Data) async -> String {
