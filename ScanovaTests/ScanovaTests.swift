@@ -173,6 +173,21 @@ final class SensitiveShieldTests: XCTestCase {
         XCTAssertTrue(hasKind(.nationalAddress, in: input))
     }
 
+    func testTableRowGroupingKeepsColumnsTogetherAndRowsSeparate() {
+        let rects = [
+            CGRect(x: 0.08, y: 0.10, width: 0.18, height: 0.02),
+            CGRect(x: 0.62, y: 0.102, width: 0.16, height: 0.02),
+            CGRect(x: 0.08, y: 0.16, width: 0.18, height: 0.02),
+            CGRect(x: 0.62, y: 0.162, width: 0.16, height: 0.02)
+        ]
+        let rows = SensitiveShield.groupedOCRRows(rects: rects)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0], [0, 1])
+        XCTAssertEqual(rows[1], [2, 3])
+        XCTAssertTrue(hasKind(.passport, in: "Passport No A12345678"))
+        XCTAssertTrue(hasKind(.passport, in: "A12345678 جواز السفر"))
+    }
+
     func testDetectsArabicLabeledKinds() {
         let input = "رقم الهوية: 1098765439\nفصيلة الدم: AB-\nرقم الحساب: 608010167519\nرقم الجوال: 0555950744"
         for kind: SensitiveKind in [.idNumber, .bloodType, .bankAccount, .phone] {
