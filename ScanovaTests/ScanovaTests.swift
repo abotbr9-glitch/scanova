@@ -123,6 +123,43 @@ final class SensitiveShieldTests: XCTestCase {
         XCTAssertTrue(hasKind(.secret, in: input))
     }
 
+    func testExpandedInternationalSensitiveLabels() {
+        let input = """
+        Aadhaar: 1234 5678 9012
+        PAN: ABCDE1234F
+        CPF: 123.456.789-09
+        CNPJ: 12.345.678/0001-95
+        CURP: ABCD900101HDFXXX09
+        DNI: 12345678Z
+        NIE: X1234567L
+        Codice Fiscale: RSSMRA85T10A562S
+        BSN: 123456782
+        PESEL: 44051401458
+        LEI: 5493001KJTIIGC8Y1R12
+        DUNS: 123456789
+        Sort Code: 12-34-56
+        BSB: 062-000
+        CLABE: 032180000118359719
+        Digital Wallet: wallet_ABC12345
+        Landline: 0112345678
+        Fixed Line: 0123456789
+        """
+        for kind: SensitiveKind in [.governmentId, .companyId, .routing, .cryptoWallet, .phone] {
+            XCTAssertTrue(hasKind(kind, in: input), "missing \\(kind)")
+        }
+    }
+
+    func testArabicExpandedExpiryAndResidentialLabels() {
+        let input = """
+        تاريخ انتهاء: ١٢/٢٨
+        الهاتف الثابت: ٠١١٢٣٤٥٦٧٨
+        العنوان الوطني المختصر: RRRD2929
+        """
+        XCTAssertTrue(hasKind(.cardExpiry, in: input))
+        XCTAssertTrue(hasKind(.phone, in: input))
+        XCTAssertTrue(hasKind(.nationalAddress, in: input))
+    }
+
     func testDetectsArabicLabeledKinds() {
         let input = "رقم الهوية: 1098765439\nفصيلة الدم: AB-\nرقم الحساب: 608010167519\nرقم الجوال: 0555950744"
         for kind: SensitiveKind in [.idNumber, .bloodType, .bankAccount, .phone] {
