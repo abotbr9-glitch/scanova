@@ -1,0 +1,70 @@
+name: Shield Studio Compile + Tests 26
+
+on:
+  push:
+    branches: [main, feature/shield-studio]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-compile26-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile-and-test:
+    name: Compile and test Scanova
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Generate app icon
+        run: |
+          python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
+          python3 scripts/make_icon.py
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project from project.yml
+        run: xcodegen generate
+
+      - name: Compile unsigned (generic iOS Simulator)
+        run: |
+          xcodebuild build \
+            -project Scanova.xcodeproj \
+            -scheme Scanova \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Pick an available iPhone simulator
+        id: simulator
+        run: |
+          SIM_ID=$(xcrun simctl list devices available | \
+            grep -E '^\s+iPhone' | head -n 1 | \
+            sed -E 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/')
+          if [ -z "$SIM_ID" ]; then
+            echo "::error::No available iPhone simulator found on this runner."
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Using simulator: $SIM_ID"
+          echo "id=$SIM_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests unsigned (ScanovaTests)
+        run: |
+          xcodebuild test \
+            -project Scanova.xcodeproj \
+            -scheme Scanova \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
