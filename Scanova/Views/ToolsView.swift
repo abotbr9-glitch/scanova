@@ -598,6 +598,7 @@ struct InvoiceView: View {
     @State private var pickDoc = false
     @State private var data: InvoiceData?
     @State private var docTitle = ""
+    @State private var loading = false
     var body: some View {
         Form {
             Button { pickDoc = true } label: {
@@ -605,18 +606,49 @@ struct InvoiceView: View {
                       ? l.s("اختر مستند فاتورة", "Choose an invoice document")
                       : l.s("الفاتورة المختارة: \(docTitle)", "Chosen invoice: \(docTitle)"),
                       systemImage: docTitle.isEmpty ? "receipt" : "checkmark.circle.fill") }
+            if loading {
+                HStack { ProgressView(); Text(l.s("جارٍ قراءة الملف…", "Reading file…")) }
+            }
             if let data {
-                Section(l.s("البيانات المستخرجة — راجعها قبل الاعتماد", "Extracted data — review before relying")) {
-                    row(l.s("المتجر", "Store"), data.storeName)
-                    row(l.s("رقم الفاتورة", "Invoice No."), data.invoiceNumber)
-                    row(l.s("التاريخ", "Date"), data.dateText)
-                    row(l.s("الضريبة", "Tax"), data.tax.map { String(format: "%.2f", $0) })
-                    row(l.s("الإجمالي", "Total"), data.total.map { String(format: "%.2f", $0) })
-                    row(l.s("الجوال", "Phone"), data.phone)
+                if !data.summary.isEmpty {
+                    Section(l.s("بيانات الفاتورة — راجعها قبل الاعتماد",
+                                "Invoice data — review before relying")) {
+                        ForEach(data.summary) { field in
+                            row(fieldLabel(field), field.value)
+                        }
+                    }
                 }
-                if !data.items.isEmpty {
-                    Section(l.s("بنود بأسعار", "Priced lines")) {
-                        ForEach(data.items, id: \.self) { Text($0).font(.subheadline) }
+                if !data.itemRows.isEmpty {
+                    Section(l.s("بنود الفاتورة", "Invoice items")) {
+                        ForEach(data.itemRows) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name).bold()
+                                Text(itemDetail(item)).font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                // Everything in the file, page by page, each value with
+                // its own name — nothing mixed between pages.
+                ForEach(data.sections) { section in
+                    Section(pageTitle(section)) {
+                        ForEach(section.fields) { field in
+                            row(fieldLabel(field), field.value)
+                        }
+                        ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.subheadline)
+                        }
+                        if section.fields.isEmpty && section.lines.isEmpty {
+                            Text(l.s("لا نص في هذه الصفحة", "No text on this page"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if data.sections.isEmpty {
+                    Section {
+                        Text(l.s("لم يُعثر على نص في هذا الملف", "No text found in this file"))
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -625,15 +657,86 @@ struct InvoiceView: View {
         .sheet(isPresented: $pickDoc) {
             DocumentPickerView(l: l, title: l.s("اختر فاتورة", "Choose Invoice")) { doc in
                 docTitle = doc.title
-                let text = doc.ocrText.isEmpty
-                    ? (store.data(for: doc).map(PDFService.extractText) ?? "") : doc.ocrText
-                data = InvoiceExtractor.extract(from: text)
+                loading = true
+                Task {
+                    // Real page boundaries first; OCR only when the PDF
+                    // has no text layer (scanned invoice).
+                    var text = ""
+                    if let raw = store.data(for: doc) {
+                        let pages = PDFService.pageTexts(from: raw)
+                        if pages.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                            text = pages.joined(separator: "\u{000C}")
+                        } else {
+                            text = await PDFService.ocrPageTexts(of: raw)
+                                .joined(separator: "\u{000C}")
+                        }
+                    }
+                    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        text = doc.ocrText
+                    }
+                    data = InvoiceExtractor.extract(from: text)
+                    loading = false
+                }
             }
         }
     }
+    private func pageTitle(_ section: InvoicePageSection) -> String {
+        var title = l.s("صفحة \(section.pageNumber)", "Page \(section.pageNumber)")
+        if let t = section.title, !t.isEmpty { title += " — \(t)" }
+        if data?.invoicePages.contains(section.pageNumber) == true,
+           (data?.sections.count ?? 0) > 1 {
+            title += l.s(" (الفاتورة)", " (invoice)")
+        }
+        return title
+    }
+    private func itemDetail(_ item: InvoiceItem) -> String {
+        var parts: [String] = []
+        if let q = item.quantity { parts.append(l.s("الكمية: \(q)", "Qty: \(q)")) }
+        if let p = item.unitPrice { parts.append(l.s("سعر الوحدة: \(p)", "Unit price: \(p)")) }
+        if let a = item.amount { parts.append(l.s("المبلغ: \(a)", "Amount: \(a)")) }
+        return parts.isEmpty ? item.raw : parts.joined(separator: " • ")
+    }
+    /// Canonical Arabic/English name for recognised fields; the file's
+    /// own label for everything else.
+    private func fieldLabel(_ field: InvoiceField) -> String {
+        switch field.key {
+        case "seller": return l.s("البائع / المتجر", "Seller / Store")
+        case "vatNumber": return l.s("الرقم الضريبي", "VAT Number")
+        case "crNumber": return l.s("السجل التجاري", "Commercial Registration")
+        case "client": return l.s("العميل", "Client")
+        case "clientVat": return l.s("الرقم الضريبي للعميل", "Client VAT")
+        case "invoiceNumber": return l.s("رقم الفاتورة", "Invoice No.")
+        case "date": return l.s("تاريخ الفاتورة", "Invoice Date")
+        case "dueDate": return l.s("تاريخ الاستحقاق", "Due Date")
+        case "subtotal": return l.s("المجموع قبل الضريبة", "Subtotal")
+        case "discount": return l.s("الخصم", "Discount")
+        case "taxRate": return l.s("نسبة الضريبة", "Tax Rate")
+        case "tax": return l.s("الضريبة", "Tax")
+        case "total": return l.s("الإجمالي", "Total")
+        case "paid": return l.s("المدفوع", "Paid")
+        case "remaining": return l.s("المتبقي", "Remaining")
+        case "currency": return l.s("العملة", "Currency")
+        case "paymentMethod": return l.s("طريقة الدفع", "Payment Method")
+        case "bank": return l.s("البنك", "Bank")
+        case "iban": return l.s("الآيبان", "IBAN")
+        case "account": return l.s("رقم الحساب", "Account")
+        case "phone": return l.s("الجوال", "Phone")
+        case "email": return l.s("البريد الإلكتروني", "Email")
+        case "address": return l.s("العنوان", "Address")
+        case "name": return l.s("الاسم", "Name")
+        case "idNumber": return l.s("رقم الهوية", "ID Number")
+        case "passport": return l.s("رقم الجواز", "Passport")
+        case "contractNumber": return l.s("رقم العقد", "Contract No.")
+        case "fileNumber": return l.s("رقم الملف", "File No.")
+        case "patientId": return l.s("رقم المريض", "Patient ID")
+        case "notes": return l.s("ملاحظات", "Notes")
+        case "signature": return l.s("التوقيع", "Signature")
+        default: return field.label
+        }
+    }
     private func row(_ label: String, _ value: String?) -> some View {
-        HStack { Text(label).foregroundStyle(.secondary); Spacer()
-            Text(value ?? "—").bold() }
+        HStack(alignment: .top) { Text(label).foregroundStyle(.secondary); Spacer()
+            Text(value ?? "—").bold().multilineTextAlignment(.trailing) }
     }
 }
 
