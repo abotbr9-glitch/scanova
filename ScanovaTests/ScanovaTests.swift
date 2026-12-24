@@ -116,6 +116,18 @@ final class SensitiveShieldTests: XCTestCase {
         }
     }
 
+    func testDetectsPrivateKeyBlocksAndJWTTokens() {
+        let pem = """
+        -----BEGIN PRIVATE KEY-----
+        MIIEvQIBADANBgkqhkiG9w0BAQEFAASC
+        -----END PRIVATE KEY-----
+        """
+        let privateKey = SensitiveShield.detect(in: pem).first { $0.kind == .secret }
+        XCTAssertTrue(privateKey?.text.contains("BEGIN PRIVATE KEY") ?? false)
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        XCTAssertTrue(hasKind(.secret, in: jwt))
+    }
+
     func testDetectsUSAndSecretKinds() {
         let input = "SSN: 123-45-6789, call +1 555-123-4567, Password: hunter2secret"
         XCTAssertTrue(hasKind(.ssn, in: input))
