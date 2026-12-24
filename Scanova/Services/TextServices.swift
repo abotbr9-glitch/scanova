@@ -242,7 +242,7 @@ enum SensitiveShield {
              #"[0-9٠-٩]{3,4}"#),
             (.cardExpiry, ["expiry", "expiration", "exp\\. date", "valid thru", "valid through",
                            "تاريخ الانتهاء", "تاريخ انتهاء البطاقة", "تاريخ الانتهاء", "تاريخ انتهاء", "الانتهاء"],
-             #"(?:0?[1-9٠-٩]|1[0-2]|١[٠-٢])\s?/\s?(?:[0-9٠-٩]{2}|[0-9٠-٩]{4})"#),
+             #"(?:0?[1-9٠-٩]|1[0-2]|١[٠-٩]|[٠-٩]{1,2})\s?/\s?(?:[0-9٠-٩]{2}|[0-9٠-٩]{4})"#),
             (.dob, ["date of birth", "birth ?date", "d\\.o\\.b", "dob", "تاريخ الميلاد", "تاريخ ميلاد", "الميلاد"],
              #"(?:[0-9٠-٩]{1,4}[\/\-.][0-9٠-٩]{1,2}[\/\-.][0-9٠-٩]{1,4}|[0-9٠-٩]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9٠-٩]{4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9٠-٩]{1,2},?\s+[0-9٠-٩]{4})"#),
             (.bloodType, ["blood type", "blood group", "فصيلة الدم", "فصيله الدم"],
@@ -282,7 +282,7 @@ enum SensitiveShield {
                                    "السجل التجاري", "رقم السجل"],
              #"(?<![0-9٠-٩])[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}(?![0-9٠-٩])"#),
             (.taxNumber, ["tax number", "vat number", "tax id", "vat id", "ein",
-                          "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "الضريبي"],
+                          "الرقم الضريبي", "رقم ضريبي", "رقم ضريبة القيمة المضافة", "الضريبي"],
              #"[0-9٠-٩](?:[ \-]?[0-9٠-٩]){8,16}"#),
             (.medicalFile, ["patient file", "medical file", "patient id", "medical record",
                             "file number", "الملف الطبي", "ملف طبي", "رقم الملف", "رقم ملف المريض"],
@@ -373,6 +373,22 @@ enum SensitiveShield {
             if findings.contains(where: { NSIntersectionRange($0.range, r).length > 0 }) { return }
             findings.append(SensitiveFinding(kind: kind, text: value, range: r))
         }
+        // High-confidence secret formats are registered before broad label rules.
+        // This preserves a complete PEM block instead of allowing a shorter
+        // label-derived fragment to win the overlap check.
+        for (kind, pattern) in standalone {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
+            for m in re.matches(in: text, range: full) { add(kind, m.range, strict: true) }
+        }
+        // Explicit credential assignment pass: handles password/OTP values
+        // even when punctuation or mixed-script labels confuse the generic parser.
+        let credentialPattern = #"(?i)(?<![A-Za-z])(?:password|passcode|pin(?:[ \\t]+code)?|otp|one[- ]time[ \\t]+(?:code|password)|كلمة المرور|كلمه المرور|الرقم السري|رمز التحقق|رمز الدخول)[ \\t]*[:：=][ \\t]*([^\\s,;]{4,128})"#
+        if let credentialRegex = try? NSRegularExpression(pattern: credentialPattern) {
+            for match in credentialRegex.matches(in: text, range: full) where match.numberOfRanges > 1 {
+                add(.secret, match.range(at: 1), strict: false)
+            }
+        }
+
         for (kind, labels, value) in labeled {
             let labelAlt = labels.joined(separator: "|")
             // Label and value must share one line ([ \t], never \n):
@@ -392,10 +408,6 @@ enum SensitiveShield {
                     add(kind, m.range(at: 1), strict: false)
                 }
             }
-        }
-        for (kind, pattern) in standalone {
-            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
-            for m in re.matches(in: text, range: full) { add(kind, m.range, strict: true) }
         }
         return findings.sorted { $0.range.location < $1.range.location }
     }
@@ -896,36 +908,4 @@ struct InvoiceData {
     var total: Double?
     var tax: Double?
     var items: [String] = []
-}
-
-enum InvoiceExtractor {
-    static func extract(from text: String) -> InvoiceData {
-        var data = InvoiceData()
-        let lines = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        data.storeName = lines.first
-        data.dateText = OCRService.dates(in: text).first
-        if let m = OCRService.matches(#"(?i)(?:invoice\s*(?:number|no\.?)?|رقم\s*الفاتورة|فاتورة|رقم|#)\s*[:#]?\s*([A-Z0-9][A-Z0-9\-]{2,})"#,
-                                      text).first {
-            data.invoiceNumber = m.components(separatedBy: CharacterSet(charactersIn: " :#")).last
-        }
-        func amount(near keywords: [String]) -> Double? {
-            for line in lines {
-                let low = line.lowercased()
-                if keywords.contains(where: { low.contains($0) }) {
-                    let nums = OCRService.matches(#"\d+(?:[.,]\d{1,2})?"#, line)
-                    if let last = nums.last {
-                        return Double(last.replacingOccurrences(of: ",", with: "."))
-                    }
-                }
-            }
-            return nil
-        }
-        data.total = amount(near: ["الإجمالي", "المجموع", "total", "grand"])
-        data.tax = amount(near: ["ضريبة", "vat", "tax"])
-        data.items = lines.filter { line in
-            line.range(of: #"\d+[.,]\d{2}"#, options: .regularExpression) != nil
-        }
-        return data
-    }
 }
