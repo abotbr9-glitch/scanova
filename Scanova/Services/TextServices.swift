@@ -377,6 +377,35 @@ enum SensitiveShield {
                 }
             }
         }
+        // Deterministic RTL value-before-label pass, line by line:
+        // "998877 :الملف الطبي". The combined regex above misses these
+        // in ICU when the label is Arabic (CI: 5 values leaked), so
+        // anchor on the plain label text and match the value pattern
+        // only in the prefix before it on the same line.
+        var lineStart = 0
+        for line in text.components(separatedBy: "\n") {
+            let lineNS = line as NSString
+            for (kind, labels, value) in labeled {
+                for label in labels where !label.contains(where: { "\\[]()?+*".contains($0) }) {
+                    let labelRange = lineNS.range(of: label, options: .caseInsensitive)
+                    guard labelRange.location != NSNotFound, labelRange.location > 0
+                    else { continue }
+                    let prefix = lineNS.substring(to: labelRange.location)
+                    guard let re = try? NSRegularExpression(pattern: value),
+                          let m = re.matches(in: prefix,
+                                             range: NSRange(location: 0,
+                                                            length: (prefix as NSString).length))
+                              .last(where: {
+                                  normalizedForMatch((prefix as NSString)
+                                      .substring(with: $0.range)).count >= 3
+                              })
+                    else { continue }
+                    add(kind, NSRange(location: lineStart + m.range.location,
+                                      length: m.range.length), strict: false)
+                }
+            }
+            lineStart += lineNS.length + 1
+        }
         for (kind, pattern) in standalone {
             guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
             for m in re.matches(in: text, range: full) { add(kind, m.range, strict: true) }
