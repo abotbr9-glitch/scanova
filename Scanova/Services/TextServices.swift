@@ -881,7 +881,41 @@ struct ShieldEditState: Equatable {
 }
 
 // MARK: - Invoice extraction
+
+/// One "label: value" pair exactly as it appears in the file.
+/// `key` is the canonical field (seller, vatNumber, total, …) when the
+/// label is recognised in Arabic or English; nil keeps the original label.
+struct InvoiceField: Identifiable {
+    let id = UUID()
+    var key: String?
+    var label: String
+    var value: String
+}
+
+/// Everything found on one page, in file order. Nothing is dropped:
+/// labelled lines become fields, every other line is kept verbatim.
+struct InvoicePageSection: Identifiable {
+    let id = UUID()
+    var pageNumber: Int
+    var title: String?
+    var fields: [InvoiceField] = []
+    var lines: [String] = []
+}
+
+/// One priced item row parsed from an invoice page.
+struct InvoiceItem: Identifiable {
+    let id = UUID()
+    var name: String
+    var quantity: String?
+    var unitPrice: String?
+    var amount: String?
+    var raw: String
+}
+
 struct InvoiceData {
+    // Canonical summary — taken ONLY from invoice page(s), never mixed
+    // with other pages (the old version took the first phone in the whole
+    // file, so page 1's number appeared as the invoice phone).
     var storeName: String?
     var invoiceNumber: String?
     var dateText: String?
@@ -889,81 +923,340 @@ struct InvoiceData {
     var tax: Double?
     var phone: String?
     var items: [String] = []
+    /// Ordered canonical fields present on the invoice page(s).
+    var summary: [InvoiceField] = []
+    var itemRows: [InvoiceItem] = []
+    /// Every page of the file with all of its fields and lines.
+    var sections: [InvoicePageSection] = []
+    /// 1-based numbers of the pages identified as invoice pages.
+    var invoicePages: [Int] = []
 }
 
 enum InvoiceExtractor {
-    /// Label-anchored, line-by-line extraction. The old version took the
-    /// document's first line as the store and a cross-line regex captured
-    /// the word "Invoice" as the number, so a multi-page file (invoice on
-    /// page 3) extracted wrong/incomplete data. Now every field comes
-    /// from its own label line (English or Arabic), amounts parse
-    /// thousands separators, and priced item lines exclude total/tax.
+
+    /// Canonical key -> recognised labels (Arabic + English), normalised
+    /// (lowercase, ة→ه etc. via TextNormalizer) before matching.
+    private static let labelKeys: [(key: String, labels: [String])] = [
+        ("invoiceNumber", ["invoice number", "invoice no", "invoice #", "invoice",
+                           "رقم الفاتورة", "فاتورة رقم", "رقم فاتورة", "الفاتورة"]),
+        ("seller", ["seller", "store", "shop", "merchant", "company", "vendor",
+                    "البائع", "المتجر", "المحل", "الشركة", "المورد", "اسم الشركة", "اسم المتجر"]),
+        ("vatNumber", ["vat number", "vat no", "vat registration", "tax number", "tax id",
+                       "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "رقم التسجيل الضريبي"]),
+        ("crNumber", ["commercial registration", "cr number", "cr no", "registration number",
+                      "السجل التجاري", "رقم السجل التجاري", "سجل تجاري"]),
+        ("client", ["client", "customer", "buyer", "billed to", "bill to",
+                    "العميل", "المشتري", "اسم العميل", "المستلم"]),
+        ("clientVat", ["client vat", "customer vat", "الرقم الضريبي للعميل"]),
+        ("date", ["invoice date", "date", "تاريخ الفاتورة", "التاريخ"]),
+        ("dueDate", ["due date", "payment due", "تاريخ الاستحقاق", "الاستحقاق"]),
+        ("subtotal", ["subtotal", "sub total", "المجموع الفرعي", "المبلغ قبل الضريبة",
+                      "الإجمالي قبل الضريبة", "المجموع قبل الضريبة"]),
+        ("discount", ["discount", "الخصم", "خصم"]),
+        ("taxRate", ["tax rate", "vat rate", "نسبة الضريبة", "ضريبة %"]),
+        ("tax", ["tax amount", "vat amount", "tax", "vat",
+                 "مبلغ الضريبة", "ضريبة القيمة المضافة", "الضريبة"]),
+        ("total", ["grand total", "total amount", "amount due", "total due", "total",
+                   "الإجمالي", "المبلغ الإجمالي", "إجمالي المبلغ", "المجموع", "المبلغ المستحق"]),
+        ("paid", ["paid", "amount paid", "المدفوع", "المبلغ المدفوع"]),
+        ("remaining", ["remaining", "balance due", "المتبقي", "المبلغ المتبقي", "الرصيد المستحق"]),
+        ("currency", ["currency", "العملة"]),
+        ("paymentMethod", ["payment method", "payment", "طريقة الدفع", "وسيلة الدفع", "الدفع"]),
+        ("bank", ["bank", "البنك", "المصرف"]),
+        ("iban", ["iban", "الآيبان", "ايبان", "رقم الآيبان"]),
+        ("account", ["account number", "account no", "account", "رقم الحساب", "الحساب"]),
+        ("phone", ["phone", "mobile", "tel", "telephone", "contact",
+                   "الجوال", "الهاتف", "رقم الجوال", "رقم الهاتف", "للتواصل"]),
+        ("email", ["email", "e-mail", "البريد الإلكتروني", "البريد", "الإيميل"]),
+        ("address", ["address", "العنوان"]),
+        ("name", ["name", "الاسم"]),
+        ("idNumber", ["national id", "saudi id", "id number", "identity",
+                      "رقم الهوية", "الهوية", "رقم الإقامة"]),
+        ("passport", ["passport", "رقم الجواز", "الجواز"]),
+        ("contractNumber", ["contract no", "contract number", "رقم العقد"]),
+        ("fileNumber", ["file no", "file number", "رقم الملف"]),
+        ("patientId", ["patient id", "رقم المريض", "ملف المريض"]),
+        ("notes", ["notes", "note", "ملاحظات", "ملاحظة"]),
+        ("signature", ["signature", "التوقيع"]),
+    ]
+
+    /// Display order for the canonical summary.
+    private static let summaryOrder = [
+        "seller", "vatNumber", "crNumber", "client", "clientVat",
+        "invoiceNumber", "date", "dueDate", "subtotal", "discount",
+        "taxRate", "tax", "total", "paid", "remaining", "currency",
+        "paymentMethod", "bank", "iban", "account", "phone", "email", "address",
+    ]
+
+    private static func canonicalKey(forLabel label: String) -> String? {
+        let n = TextNormalizer.normalize(label)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .#"))
+        for (key, labels) in labelKeys {
+            for candidate in labels {
+                let c = TextNormalizer.normalize(candidate)
+                if n == c { return key }
+            }
+        }
+        // Longest-prefix match: "VAT Number (Seller)" / "رقم الفاتورة الضريبية"
+        var best: (key: String, length: Int)?
+        for (key, labels) in labelKeys {
+            for candidate in labels {
+                let c = TextNormalizer.normalize(candidate)
+                if n.hasPrefix(c + " ") || n.hasPrefix(c + "(") {
+                    if best == nil || c.count > best!.length { best = (key, c.count) }
+                }
+            }
+        }
+        return best?.key
+    }
+
+    /// Arabic-Indic digits and separators -> Western, for amount parsing.
+    private static func westernDigits(_ s: String) -> String {
+        var out = ""
+        for ch in s {
+            switch ch {
+            case "٠": out += "0"; case "١": out += "1"; case "٢": out += "2"
+            case "٣": out += "3"; case "٤": out += "4"; case "٥": out += "5"
+            case "٦": out += "6"; case "٧": out += "7"; case "٨": out += "8"
+            case "٩": out += "9"; case "٬": out += ","; case "٫": out += "."
+            default: out.append(ch)
+            }
+        }
+        return out
+    }
+
+    private static func amount(in value: String) -> Double? {
+        let text = westernDigits(value)
+        let nums = OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?"#, text)
+        guard let last = nums.last else { return nil }
+        return Double(last.replacingOccurrences(of: ",", with: ""))
+    }
+
+    /// Split raw text into pages. Real page breaks (\f from PDF pages)
+    /// win; "Page 3 - Invoice" / "صفحة ٣" headers also start a page, so
+    /// OCR text without page breaks still separates correctly.
+    private static func splitPages(_ text: String) -> [(number: Int, title: String?, lines: [String])] {
+        let chunks = text.components(separatedBy: "\u{000C}")
+        let hasBreaks = chunks.count > 1
+        var pages: [(number: Int, title: String?, lines: [String])] = []
+        var current: (number: Int, title: String?, lines: [String])?
+        func flush() {
+            if let c = current, hasBreaks || !c.lines.isEmpty || c.title != nil {
+                pages.append(c)
+            }
+            current = nil
+        }
+        for (index, chunk) in chunks.enumerated() {
+            flush()
+            // With real page breaks the chunk index IS the page number,
+            // so an empty/image-only page keeps its place.
+            current = (index + 1, nil, [])
+            for raw in chunk.components(separatedBy: .newlines) {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                if line.isEmpty { continue }
+                if let header = pageHeader(line) {
+                    if let c = current, c.lines.isEmpty, c.title == nil {
+                        current = (hasBreaks ? c.number : header.number, header.title, [])
+                    } else {
+                        flush()
+                        current = (header.number, header.title, [])
+                    }
+                } else {
+                    if current == nil { current = (pages.count + 1, nil, []) }
+                    current!.lines.append(line)
+                }
+            }
+        }
+        flush()
+        return pages
+    }
+
+    private static func pageHeader(_ line: String) -> (number: Int, title: String?)? {
+        let patterns = [#"(?i)^page\s+(\d+)\s*(?:[-–—:]\s*(.+))?$"#,
+                        #"^صفحة\s+([0-9٠-٩]+)\s*(?:[-–—:]\s*(.+))?$"#]
+        for pattern in patterns {
+            guard let re = try? NSRegularExpression(pattern: pattern),
+                  let m = re.firstMatch(in: line,
+                      range: NSRange(location: 0, length: (line as NSString).length)),
+                  m.numberOfRanges > 1 else { continue }
+            let numText = westernDigits((line as NSString).substring(with: m.range(at: 1)))
+            guard let n = Int(numText) else { continue }
+            var title: String?
+            if m.numberOfRanges > 2, m.range(at: 2).location != NSNotFound {
+                title = (line as NSString).substring(with: m.range(at: 2))
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            return (n, title)
+        }
+        return nil
+    }
+
+    /// Parse one line into a field. Handles "Label: value",
+    /// "Label - value" (known labels only) and RTL-reversed
+    /// "value :العنوان" from Arabic OCR.
+    private static func field(from line: String) -> InvoiceField? {
+        let ns = line as NSString
+        // Label : value  (first colon; value may itself contain colons)
+        if let colon = line.firstIndex(where: { $0 == ":" || $0 == "：" }) {
+            let label = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+            let value = String(line[line.index(after: colon)...])
+                .trimmingCharacters(in: .whitespaces)
+            if !label.isEmpty, !value.isEmpty, label.count <= 60 {
+                if let key = canonicalKey(forLabel: label) {
+                    return InvoiceField(key: key, label: label, value: value)
+                }
+                // Reversed RTL: value :known-label
+                if let key = canonicalKey(forLabel: value) {
+                    return InvoiceField(key: key, label: value, value: label)
+                }
+                // Any other label:value line is kept verbatim — everything
+                // in the file must appear, named by its own label.
+                if label.range(of: #"\d{4,}"#, options: .regularExpression) == nil {
+                    return InvoiceField(key: nil, label: label, value: value)
+                }
+            }
+            _ = ns
+            return nil
+        }
+        // Label - value, only for recognised labels (avoids splitting items).
+        for sep in [" - ", " – ", " — "] {
+            guard let r = line.range(of: sep) else { continue }
+            let label = String(line[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let value = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if let key = canonicalKey(forLabel: label), !value.isEmpty {
+                return InvoiceField(key: key, label: label, value: value)
+            }
+        }
+        return nil
+    }
+
+    private static func isInvoicePage(_ section: InvoicePageSection) -> Bool {
+        let title = (section.title ?? "").lowercased()
+        if title.contains("invoice") || title.contains("فاتورة") { return true }
+        let keys = Set(section.fields.compactMap { $0.key })
+        if keys.contains("invoiceNumber") { return true }
+        // A page with a total plus seller/tax/subtotal is an invoice even
+        // without an explicit invoice number.
+        return keys.contains("total")
+            && !keys.intersection(["seller", "tax", "subtotal", "vatNumber"]).isEmpty
+    }
+
+    /// Item rows: "Name  x2  50.00  100.00", "Name | 2 | 50 | 100",
+    /// "2 x Name - 100.00", or a plain priced line "Name 100.00".
+    private static func item(from line: String) -> InvoiceItem? {
+        let money = #"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#
+        let text = westernDigits(line)
+        // Table row separated by | or tabs / wide gaps.
+        let cells = text.components(separatedBy: CharacterSet(charactersIn: "|\t"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if cells.count >= 2, let last = cells.last,
+           amount(in: last) != nil, last.range(of: money, options: .regularExpression) != nil {
+            let numbers = cells.dropFirst().filter { amount(in: $0) != nil }
+            return InvoiceItem(name: cells[0],
+                               quantity: numbers.count >= 3 ? numbers[0] : nil,
+                               unitPrice: numbers.count >= 3 ? numbers[1] : nil,
+                               amount: last, raw: line)
+        }
+        // Quantity pattern: name x2 @ 50.00 = 100.00 / 2 x name 100.00
+        let qtyPattern = #"^(.*?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:@\s*("# + money + #"))?\s*(?:=|:)?\s*("# + money + #")?\s*(?:SAR|SR|ريال|\$|€)?$"#
+        if let re = try? NSRegularExpression(pattern: qtyPattern, options: [.caseInsensitive]),
+           let m = re.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)),
+           m.numberOfRanges > 4 {
+            func group(_ i: Int) -> String? {
+                guard m.range(at: i).location != NSNotFound else { return nil }
+                let s = (text as NSString).substring(with: m.range(at: i))
+                    .trimmingCharacters(in: .whitespaces)
+                return s.isEmpty ? nil : s
+            }
+            if let name = group(1), name.range(of: #"[A-Za-z\u0600-\u06FF]"#, options: .regularExpression) != nil {
+                return InvoiceItem(name: name, quantity: group(2),
+                                   unitPrice: group(3), amount: group(4) ?? group(3),
+                                   raw: line)
+            }
+        }
+        // Plain priced line ending in an amount (not a labelled field).
+        if field(from: line) == nil,
+           let re = try? NSRegularExpression(pattern: #"^(.+?)\s+("# + money + #")\s*(?:SAR|SR|ريال|\$|€)?$"#),
+           let m = re.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)),
+           m.numberOfRanges > 2 {
+            let name = (text as NSString).substring(with: m.range(at: 1))
+                .trimmingCharacters(in: .whitespaces)
+            let amt = (text as NSString).substring(with: m.range(at: 2))
+            if name.range(of: #"[A-Za-z\u0600-\u06FF]"#, options: .regularExpression) != nil,
+               canonicalKey(forLabel: name) == nil {
+                return InvoiceItem(name: name, quantity: nil, unitPrice: nil,
+                                   amount: amt, raw: line)
+            }
+        }
+        return nil
+    }
+
     static func extract(from text: String) -> InvoiceData {
         var data = InvoiceData()
-        let lines = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-
-        func value(afterLabels labels: [String]) -> String? {
-            for line in lines {
-                for label in labels {
-                    let pattern = "(?i)^" + label + #"\s*[:：\-]?\s*(.+)$"#
-                    guard let re = try? NSRegularExpression(pattern: pattern),
-                          let m = re.firstMatch(in: line,
-                              range: NSRange(location: 0, length: (line as NSString).length)),
-                          m.numberOfRanges > 1 else { continue }
-                    let v = (line as NSString).substring(with: m.range(at: 1))
-                        .trimmingCharacters(in: .whitespaces)
-                    if !v.isEmpty { return v }
-                }
+        let pages = splitPages(text)
+        data.sections = pages.map { page in
+            var section = InvoicePageSection(pageNumber: page.number, title: page.title)
+            for line in page.lines {
+                if let f = field(from: line) { section.fields.append(f) }
+                else { section.lines.append(line) }
             }
-            return nil
-        }
-        func amount(in line: String) -> Double? {
-            let nums = OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?"#, line)
-            guard let last = nums.last else { return nil }
-            return Double(last.replacingOccurrences(of: ",", with: ""))
-        }
-        func amount(afterLabels labels: [String]) -> Double? {
-            for line in lines {
-                let low = line.lowercased()
-                if labels.contains(where: { low.hasPrefix($0) || low.contains($0 + ":") || low.contains($0 + " :") }) {
-                    if let a = amount(in: line) { return a }
-                }
-            }
-            return nil
+            return section
         }
 
-        data.storeName = value(afterLabels: ["store", "shop", "merchant", "seller",
-                                             "المتجر", "المحل", "البائع", "الشركة"])
-        data.invoiceNumber = value(afterLabels: [
-            #"invoice\s*(?:number|no\.?|#)"#, "invoice", "رقم الفاتورة", "فاتورة رقم", "الفاتورة"])
-            .flatMap { v in
-                // Keep only the number token, never a following word.
-                OCRService.matches(#"[A-Za-z0-9][A-Za-z0-9\-/]*"#, v).first
+        let invoiceSections = data.sections.filter(isInvoicePage)
+        // No page looks like an invoice: treat the whole file as one
+        // invoice (single scanned invoice without headings).
+        let scoped = invoiceSections.isEmpty ? data.sections : invoiceSections
+        data.invoicePages = scoped.map { $0.pageNumber }
+
+        // Canonical summary from invoice pages only, first value wins,
+        // displayed in professional order.
+        var byKey: [String: InvoiceField] = [:]
+        for section in scoped {
+            for f in section.fields {
+                if let key = f.key, byKey[key] == nil { byKey[key] = f }
             }
-        if let d = value(afterLabels: ["date", "التاريخ", "تاريخ الفاتورة"]) {
-            data.dateText = OCRService.dates(in: d).first ?? d
-        } else {
-            data.dateText = OCRService.dates(in: text).first
         }
-        data.total = amount(afterLabels: ["grand total", "total", "الإجمالي", "المجموع", "المبلغ الإجمالي"])
-        data.tax = amount(afterLabels: ["tax", "vat", "الضريبة", "ضريبة القيمة المضافة"])
-        data.phone = value(afterLabels: ["phone", "mobile", "tel", "الجوال", "الهاتف", "رقم الجوال"])
-            .flatMap { OCRService.phones(in: $0).first ?? $0 }
-        if data.storeName == nil {
-            // Single-invoice document with no store label: first line that
-            // is not a page header / invoice heading.
-            data.storeName = lines.first {
+        data.summary = summaryOrder.compactMap { byKey[$0] }
+
+        data.storeName = byKey["seller"]?.value
+        if data.storeName == nil, scoped.count == 1, data.sections.count == 1 {
+            // Single-invoice file with no seller label: its first plain
+            // line is the shop name (never from another page).
+            data.storeName = scoped.first?.lines.first {
                 let low = $0.lowercased()
-                return !low.hasPrefix("page ") && !low.contains("invoice")
-                    && !$0.contains("فاتورة")
+                return !low.contains("invoice") && !$0.contains("فاتورة")
+            }
+            if let name = data.storeName {
+                data.summary.insert(InvoiceField(key: "seller", label: "Seller", value: name), at: 0)
             }
         }
-        let skip = ["total", "tax", "vat", "الإجمالي", "المجموع", "الضريبة"]
-        data.items = lines.filter { line in
-            line.range(of: #"\d+[.,]\d{2}"#, options: .regularExpression) != nil
-                && !skip.contains { line.lowercased().contains($0) }
+        data.invoiceNumber = byKey["invoiceNumber"].flatMap {
+            OCRService.matches(#"[A-Za-z0-9][A-Za-z0-9\-/]*"#, westernDigits($0.value)).first
         }
+        data.dateText = byKey["date"].map { OCRService.dates(in: $0.value).first ?? $0.value }
+        data.total = byKey["total"].flatMap { amount(in: $0.value) }
+        data.tax = byKey["tax"].flatMap { amount(in: $0.value) }
+        data.phone = byKey["phone"].map { OCRService.phones(in: westernDigits($0.value)).first ?? $0.value }
+
+        // Items only from invoice pages' unlabelled lines.
+        let skipKeys: Set<String> = ["total", "tax", "subtotal", "discount", "paid", "remaining"]
+        for section in scoped {
+            for line in section.lines {
+                if let row = item(from: line) { data.itemRows.append(row) }
+            }
+            // Priced labelled lines that are not money-summary fields
+            // (e.g. "Laptops: 45000.00") are items too.
+            for f in section.fields where f.key == nil || !skipKeys.contains(f.key!) {
+                if f.key == nil, amount(in: f.value) != nil,
+                   f.value.range(of: #"\d+[.,]\d{2}"#, options: .regularExpression) != nil {
+                    data.itemRows.append(InvoiceItem(name: f.label, quantity: nil,
+                                                     unitPrice: nil, amount: f.value,
+                                                     raw: "\(f.label): \(f.value)"))
+                }
+            }
+        }
+        data.items = data.itemRows.map { $0.raw }
         return data
     }
 }
