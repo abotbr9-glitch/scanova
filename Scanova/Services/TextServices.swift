@@ -244,8 +244,9 @@ enum SensitiveShield {
     static let labeledPatterns: [(SensitiveKind, [String], String)] = {
         let token = #"[A-Za-z0-9][A-Za-z0-9\-]{2,30}"#
         return [
-            (.secret, ["password", "passcode", "pin code", "pin", "otp", "one[- ]time (?:code|password)",
-                       "api key", "api[_ -]?key", "secret key", "client secret", "2fa secret", "secret", "authorization[ \\t]*[:=]?[ \\t]*bearer", "bearer", "المفتاح السري", "مفتاح api", "كلمة المرور", "كلمه المرور", "الرقم السري", "رمز التحقق", "رمز الدخول", "رمز الوصول"],
+            (.secret, ["password", "pass word", "passcode", "pass phrase", "security pin", "pin code", "pin", "otp", "one[- ]time (?:code|password)",
+                       "verification code", "authentication code", "confirmation code", "database password", "connection string",
+                       "api key", "api[_ -]?key", "secret key", "client secret", "2fa secret", "secret", "authorization[ \\t]*[:=]?[ \\t]*bearer", "bearer", "المفتاح السري", "مفتاح api", "مفتاح الواجهة", "كلمة المرور", "كلمه المرور", "كلمة السر", "كلمه السر", "كلمة مرور قاعدة البيانات", "الرقم السري", "رمز التحقق", "رمز التأكيد", "رمز المصادقة", "رمز الأمان", "رمز الامان", "رمز لمرة واحدة", "رمز الدخول", "رمز الوصول", "رمز التحديث"],
              #"\S{4,64}"#),
             (.cvv, ["cvv", "cvc", "security code", "card verification", "رمز تحقق البطاقة"],
              #"[0-9٠-٩]{3,4}"#),
