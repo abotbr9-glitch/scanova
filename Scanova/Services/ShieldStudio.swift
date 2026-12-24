@@ -88,6 +88,41 @@ struct ShieldStudioState: Equatable {
         regions[i].rect = Self.clamp(CGRect(x: r.minX, y: r.minY,
                                             width: p.x - r.minX, height: p.y - r.minY))
     }
+    /// Checkpoint once at the start of a live finger drag; the live
+    /// updates below then follow the finger without flooding undo.
+    mutating func beginLiveEdit() { checkpoint() }
+    /// Move selected regions to an absolute offset from where the
+    /// drag started (originals captured by the caller), live.
+    mutating func moveLive(originals: [UUID: CGRect], dx: Double, dy: Double) {
+        for i in regions.indices {
+            guard let orig = originals[regions[i].id] else { continue }
+            regions[i].rect = Self.clamp(orig.offsetBy(dx: dx, dy: dy))
+        }
+    }
+    /// Resize one region by dragging any corner to normalized point p, live.
+    mutating func resizeLive(_ id: UUID, corner: ShieldCorner, to p: CGPoint) {
+        guard let i = regions.firstIndex(where: { $0.id == id }) else { return }
+        let r = regions[i].rect
+        var minX = r.minX, minY = r.minY, maxX = r.maxX, maxY = r.maxY
+        switch corner {
+        case .topLeft: minX = p.x; minY = p.y
+        case .topRight: maxX = p.x; minY = p.y
+        case .bottomLeft: minX = p.x; maxY = p.y
+        case .bottomRight: maxX = p.x; maxY = p.y
+        }
+        // Keep a usable minimum size; dragging past the opposite edge
+        // stops at the minimum instead of flipping the region.
+        if maxX - minX < 0.02 {
+            if corner == .topLeft || corner == .bottomLeft { minX = maxX - 0.02 }
+            else { maxX = minX + 0.02 }
+        }
+        if maxY - minY < 0.015 {
+            if corner == .topLeft || corner == .topRight { minY = maxY - 0.015 }
+            else { maxY = minY + 0.015 }
+        }
+        regions[i].rect = Self.clamp(CGRect(x: minX, y: minY,
+                                            width: maxX - minX, height: maxY - minY))
+    }
     mutating func deleteSelected() {
         guard !selected.isEmpty else { return }
         checkpoint()
@@ -125,6 +160,88 @@ struct ShieldStudioState: Equatable {
     }
     func regions(onPage page: Int) -> [ShieldRegion] {
         regions.filter { $0.pageIndex == page }
+    }
+}
+
+enum ShieldCorner: CaseIterable {
+    case topLeft, topRight, bottomLeft, bottomRight
+    func point(in r: CGRect) -> CGPoint {
+        switch self {
+        case .topLeft: return CGPoint(x: r.minX, y: r.minY)
+        case .topRight: return CGPoint(x: r.maxX, y: r.minY)
+        case .bottomLeft: return CGPoint(x: r.minX, y: r.maxY)
+        case .bottomRight: return CGPoint(x: r.maxX, y: r.maxY)
+        }
+    }
+}
+
+/// Canvas geometry for the Studio preview. The page is aspect-fit
+/// fully inside the viewport at zoom 1 (never half cut off), pinch
+/// zooms around the fingers, two-finger drag pans, and the pan is
+/// clamped so the page can never be dragged out of reach.
+struct ShieldCanvasTransform: Equatable {
+    var zoom: CGFloat = 1
+    var offset: CGSize = .zero   // translation from centered position
+    static let minZoom: CGFloat = 1
+    static let maxZoom: CGFloat = 5
+
+    static func fitSize(image: CGSize, viewport: CGSize) -> CGSize {
+        guard image.width > 0, image.height > 0,
+              viewport.width > 0, viewport.height > 0 else { return .zero }
+        let s = min(viewport.width / image.width, viewport.height / image.height)
+        return CGSize(width: image.width * s, height: image.height * s)
+    }
+    func contentSize(fit: CGSize) -> CGSize {
+        CGSize(width: fit.width * zoom, height: fit.height * zoom)
+    }
+    /// Top-left of the page inside the viewport.
+    func origin(fit: CGSize, viewport: CGSize) -> CGPoint {
+        let c = contentSize(fit: fit)
+        return CGPoint(x: (viewport.width - c.width) / 2 + offset.width,
+                       y: (viewport.height - c.height) / 2 + offset.height)
+    }
+    func normalized(_ p: CGPoint, fit: CGSize, viewport: CGSize) -> CGPoint {
+        let c = contentSize(fit: fit), o = origin(fit: fit, viewport: viewport)
+        guard c.width > 0, c.height > 0 else { return .zero }
+        return CGPoint(x: (p.x - o.x) / c.width, y: (p.y - o.y) / c.height)
+    }
+    func viewportPoint(_ n: CGPoint, fit: CGSize, viewport: CGSize) -> CGPoint {
+        let c = contentSize(fit: fit), o = origin(fit: fit, viewport: viewport)
+        return CGPoint(x: o.x + n.x * c.width, y: o.y + n.y * c.height)
+    }
+    /// Clamp pan: centered on any axis where the page fits, and the
+    /// page edge never moves past the viewport edge where it doesn't.
+    func clamped(fit: CGSize, viewport: CGSize) -> ShieldCanvasTransform {
+        var t = self
+        t.zoom = min(max(zoom, Self.minZoom), Self.maxZoom)
+        let c = t.contentSize(fit: fit)
+        let maxX = max(0, (c.width - viewport.width) / 2)
+        let maxY = max(0, (c.height - viewport.height) / 2)
+        t.offset = CGSize(width: min(max(offset.width, -maxX), maxX),
+                          height: min(max(offset.height, -maxY), maxY))
+        return t
+    }
+    /// Zoom so the document point under `anchor` (viewport coords)
+    /// stays exactly under the fingers; also pans when the anchor
+    /// itself moved (two-finger drag).
+    func zoomed(to newZoom: CGFloat, anchor: CGPoint,
+                fit: CGSize, viewport: CGSize) -> ShieldCanvasTransform {
+        let doc = normalized(anchor, fit: fit, viewport: viewport)
+        return zoomed(to: newZoom, docPoint: doc, anchor: anchor,
+                      fit: fit, viewport: viewport)
+    }
+    /// Same, with the document point captured when the pinch began,
+    /// so moving both fingers pans while pinching zooms.
+    func zoomed(to newZoom: CGFloat, docPoint doc: CGPoint, anchor: CGPoint,
+                fit: CGSize, viewport: CGSize) -> ShieldCanvasTransform {
+        var t = ShieldCanvasTransform(
+            zoom: min(max(newZoom, Self.minZoom), Self.maxZoom), offset: offset)
+        let c = t.contentSize(fit: fit)
+        let o = CGPoint(x: anchor.x - doc.x * c.width,
+                        y: anchor.y - doc.y * c.height)
+        t.offset = CGSize(width: o.x - (viewport.width - c.width) / 2,
+                          height: o.y - (viewport.height - c.height) / 2)
+        return t.clamped(fit: fit, viewport: viewport)
     }
 }
 

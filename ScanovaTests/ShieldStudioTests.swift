@@ -98,3 +98,64 @@ final class ShieldStudioTests: XCTestCase {
             .allSatisfy { !$0.isEmpty })
     }
 }
+
+final class ShieldCanvasTests: XCTestCase {
+    let viewport = CGSize(width: 360, height: 460)
+    func testPageFullyFitsAtZoomOne() {
+        // Tall A4-like page: whole page inside viewport, nothing cut.
+        let fit = ShieldCanvasTransform.fitSize(
+            image: CGSize(width: 1000, height: 1414), viewport: viewport)
+        XCTAssertLessThanOrEqual(fit.width, viewport.width)
+        XCTAssertLessThanOrEqual(fit.height, viewport.height)
+        let t = ShieldCanvasTransform()
+        let o = t.origin(fit: fit, viewport: viewport)
+        XCTAssertGreaterThanOrEqual(o.x, 0); XCTAssertGreaterThanOrEqual(o.y, 0)
+        XCTAssertLessThanOrEqual(o.x + fit.width, viewport.width)
+        XCTAssertLessThanOrEqual(o.y + fit.height, viewport.height)
+        // Wide page too.
+        let fitW = ShieldCanvasTransform.fitSize(
+            image: CGSize(width: 1600, height: 900), viewport: viewport)
+        XCTAssertLessThanOrEqual(fitW.width, viewport.width)
+        XCTAssertLessThanOrEqual(fitW.height, viewport.height)
+    }
+    func testPinchKeepsPointUnderFingersAndPanClamps() {
+        let fit = ShieldCanvasTransform.fitSize(
+            image: CGSize(width: 1000, height: 1414), viewport: viewport)
+        let anchor = CGPoint(x: 180, y: 200)
+        let before = ShieldCanvasTransform().normalized(anchor, fit: fit, viewport: viewport)
+        let zoomed = ShieldCanvasTransform().zoomed(
+            to: 3, anchor: anchor, fit: fit, viewport: viewport)
+        let after = zoomed.normalized(anchor, fit: fit, viewport: viewport)
+        XCTAssertEqual(before.x, after.x, accuracy: 0.001)
+        XCTAssertEqual(before.y, after.y, accuracy: 0.001)
+        // Dragging far past the edge clamps: page edge stops at viewport edge.
+        let panned = ShieldCanvasTransform(zoom: 3, offset: CGSize(width: 9999, height: -9999))
+            .clamped(fit: fit, viewport: viewport)
+        let o = panned.origin(fit: fit, viewport: viewport)
+        let c = panned.contentSize(fit: fit)
+        XCTAssertEqual(o.x, 0, accuracy: 0.001)
+        XCTAssertEqual(o.y + c.height, viewport.height, accuracy: 0.001)
+        // Zoom back to 1 re-centers fully.
+        let reset = panned.zoomed(to: 1, anchor: anchor, fit: fit, viewport: viewport)
+        XCTAssertEqual(reset.offset, .zero)
+    }
+    func testLiveMoveAndCornerResize() {
+        var s = ShieldStudioState()
+        let id = s.add(pageIndex: 0, rect: CGRect(x: 0.2, y: 0.2, width: 0.3, height: 0.1),
+                       color: .black)
+        s.beginLiveEdit()
+        s.moveLive(originals: [id: s.regions[0].rect], dx: 0.1, dy: 0.05)
+        XCTAssertEqual(s.regions[0].rect.minX, 0.3, accuracy: 0.001)
+        s.undo()  // one checkpoint for the whole drag
+        XCTAssertEqual(s.regions[0].rect.minX, 0.2, accuracy: 0.001)
+        s.resizeLive(id, corner: .bottomRight, to: CGPoint(x: 0.7, y: 0.45))
+        XCTAssertEqual(s.regions[0].rect.maxX, 0.7, accuracy: 0.001)
+        XCTAssertEqual(s.regions[0].rect.maxY, 0.45, accuracy: 0.001)
+        s.resizeLive(id, corner: .topLeft, to: CGPoint(x: 0.1, y: 0.1))
+        XCTAssertEqual(s.regions[0].rect.minX, 0.1, accuracy: 0.001)
+        // Dragging a corner past the opposite edge stops at minimum size.
+        s.resizeLive(id, corner: .bottomRight, to: CGPoint(x: 0.0, y: 0.0))
+        XCTAssertGreaterThanOrEqual(s.regions[0].rect.width, 0.02)
+        XCTAssertGreaterThanOrEqual(s.regions[0].rect.height, 0.015)
+    }
+}

@@ -14,13 +14,12 @@ struct ShieldStudioView: View {
     @State private var located: [String: [PDFService.LocatedRect]] = [:]
     @State private var studio = ShieldStudioState()
     @State private var color: ShieldColor = ShieldSessionStore.defaultColor
-    @State private var zoom: CGFloat = 1
+    @State private var transform = ShieldCanvasTransform()
     @State private var working = false
     @State private var message: String?
     @State private var audit: [PrivacyIssue] = []
     @State private var dragStart: CGPoint?
     @State private var dragCurrent: CGPoint?
-    @State private var movingID: UUID?
     @State private var exportedURL: URL?
 
     var body: some View {
@@ -39,6 +38,9 @@ struct ShieldStudioView: View {
                 }
                 if !pages.isEmpty {
                     toolbar
+                    Text(l.s("قرّب بإصبعين للتكبير، ومرّر بإصبعين فوق وتحت ويمين ويسار للتحريك. واسحب بإصبع واحد للتظليل، واسحب زاوية التظليل لتكبيره أو تصغيره.",
+                             "Pinch with two fingers to zoom, drag with two fingers up, down, left and right to move. Drag with one finger to mark, and drag a corner of a mark to enlarge or shrink it."))
+                        .font(.caption).foregroundStyle(.secondary)
                     preview
                     pageBar
                 }
@@ -105,20 +107,20 @@ struct ShieldStudioView: View {
                 }
             } label: { Image(systemName: "paintpalette") }
             Spacer()
-            Button { zoom = max(1, zoom - 0.5) } label: { Image(systemName: "minus.magnifyingglass") }
-            Button { zoom = min(4, zoom + 0.5) } label: { Image(systemName: "plus.magnifyingglass") }
+            Button { transform = ShieldCanvasTransform(zoom: max(1, transform.zoom - 0.5), offset: transform.offset) } label: { Image(systemName: "minus.magnifyingglass") }
+            Button { transform = ShieldCanvasTransform(zoom: min(5, transform.zoom + 0.5), offset: transform.offset) } label: { Image(systemName: "plus.magnifyingglass") }
         }.font(.title3)
     }
 
     private var pageBar: some View {
         HStack {
-            Button { pageIndex = max(0, pageIndex - 1) } label: {
+            Button { pageIndex = max(0, pageIndex - 1); transform = ShieldCanvasTransform() } label: {
                 Image(systemName: "chevron.backward") }.disabled(pageIndex == 0)
             Spacer()
             Text(l.s("صفحة \(pageIndex + 1) من \(pages.count)",
                      "Page \(pageIndex + 1) of \(pages.count)")).font(.caption)
             Spacer()
-            Button { pageIndex = min(pages.count - 1, pageIndex + 1) } label: {
+            Button { pageIndex = min(pages.count - 1, pageIndex + 1); transform = ShieldCanvasTransform() } label: {
                 Image(systemName: "chevron.forward") }
                 .disabled(pageIndex >= pages.count - 1)
         }
@@ -128,30 +130,65 @@ struct ShieldStudioView: View {
 
     private var preview: some View {
         GeometryReader { geo in
-            canvas(width: geo.size.width)
+            canvas(viewport: geo.size)
         }
-        .frame(height: 360)
+        .frame(height: 460)
+        .background(Color.secondary.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.3)))
     }
 
     @ViewBuilder
-    private func canvas(width baseW: CGFloat) -> some View {
+    private func canvas(viewport: CGSize) -> some View {
         let img: UIImage = pages[min(pageIndex, pages.count - 1)]
-        let baseH: CGFloat = baseW * img.size.height / max(img.size.width, 1)
-        let w: CGFloat = baseW * zoom
-        let h: CGFloat = baseH * zoom
-        ScrollView([.horizontal, .vertical]) {
+        // Aspect-fit: the whole page is visible at zoom 1, never half cut.
+        let fit = ShieldCanvasTransform.fitSize(image: img.size, viewport: viewport)
+        let t = transform.clamped(fit: fit, viewport: viewport)
+        let content = t.contentSize(fit: fit)
+        let origin = t.origin(fit: fit, viewport: viewport)
+        ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
-                Image(uiImage: img).resizable().frame(width: w, height: h)
-                approvedOverlay(w: w, h: h)
-                regionsOverlay(w: w, h: h)
-                dragOverlay(w: w, h: h)
+                Image(uiImage: img).resizable()
+                    .frame(width: content.width, height: content.height)
+                approvedOverlay(w: content.width, h: content.height)
+                regionsOverlay(w: content.width, h: content.height)
+                dragOverlay(w: content.width, h: content.height)
             }
-            .frame(width: w, height: h)
-            .environment(\.layoutDirection, .leftToRight)
-            .gesture(canvasGesture(w: w, h: h))
+            .frame(width: content.width, height: content.height)
+            .offset(x: origin.x, y: origin.y)
+            ShieldCanvasTouchView(
+                transform: t, fit: fit, viewport: viewport,
+                regions: studio.regions(onPage: pageIndex),
+                selected: studio.selected,
+                onTransform: { transform = $0 },
+                onDrawChanged: { s, c in dragStart = s; dragCurrent = c },
+                onDrawEnded: { rect in
+                    dragStart = nil; dragCurrent = nil
+                    if let rect, rect.width > 0.01 {
+                        studio.add(pageIndex: pageIndex, rect: rect, color: color)
+                    }
+                },
+                onTapRegion: { id in
+                    if let id { studio.toggleSelect(id) }
+                    else { studio.selectOnly(nil) }
+                },
+                onMoveBegan: { id in
+                    if !studio.selected.contains(id) { studio.selectOnly(id) }
+                    studio.beginLiveEdit()
+                    return Dictionary(uniqueKeysWithValues:
+                        studio.regions.filter { studio.selected.contains($0.id) }
+                            .map { ($0.id, $0.rect) })
+                },
+                onMoveChanged: { originals, dx, dy in
+                    studio.moveLive(originals: originals, dx: dx, dy: dy)
+                },
+                onResizeBegan: { _ in studio.beginLiveEdit() },
+                onResizeChanged: { id, corner, p in
+                    studio.resizeLive(id, corner: corner, to: p)
+                })
         }
+        .frame(width: viewport.width, height: viewport.height)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     @ViewBuilder
@@ -191,58 +228,27 @@ struct ShieldStudioView: View {
             .overlay(Rectangle().stroke(isSel ? Theme.sky : Color.clear, lineWidth: 2))
             .frame(width: r.width * w, height: r.height * h)
             .offset(x: r.minX * w, y: r.minY * h)
-            .onTapGesture { studio.toggleSelect(region.id) }
         if isSel && studio.selected.count == 1 {
-            Circle().fill(Theme.sky).frame(width: 22, height: 22)
-                .offset(x: r.maxX * w - 11, y: r.maxY * h - 11)
-                .gesture(DragGesture().onEnded { v in
-                    studio.resize(region.id, toBottomRight: CGPoint(
-                        x: (r.maxX * w + v.translation.width) / w,
-                        y: (r.maxY * h + v.translation.height) / h))
-                })
+            // Big visible corner handles; the touch layer gives each a
+            // generous hit area so enlarging/shrinking is easy.
+            ForEach(ShieldCorner.allCases, id: \.self) { corner in
+                let p = corner.point(in: r)
+                Circle().fill(Color.white)
+                    .overlay(Circle().stroke(Theme.sky, lineWidth: 3))
+                    .frame(width: 24, height: 24)
+                    .offset(x: p.x * w - 12, y: p.y * h - 12)
+            }
         }
     }
 
     @ViewBuilder
     private func dragOverlay(w: CGFloat, h: CGFloat) -> some View {
-        if let s = dragStart, let c = dragCurrent, movingID == nil {
+        if let s = dragStart, let c = dragCurrent {
             Rectangle().fill(Color.black.opacity(0.6))
+                .overlay(Rectangle().stroke(Theme.sky, lineWidth: 2))
                 .frame(width: abs(c.x - s.x) * w, height: abs(c.y - s.y) * h)
                 .offset(x: min(s.x, c.x) * w, y: min(s.y, c.y) * h)
         }
-    }
-
-    private func canvasGesture(w: CGFloat, h: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 6)
-            .onChanged { v in
-                let p = CGPoint(x: v.location.x / w, y: v.location.y / h)
-                if dragStart == nil {
-                    dragStart = p
-                    if let hit = studio.regions(onPage: pageIndex).last(where: {
-                        $0.rect.contains(p) }) {
-                        movingID = hit.id
-                        if !studio.selected.contains(hit.id) {
-                            studio.selectOnly(hit.id)
-                        }
-                    }
-                }
-                dragCurrent = p
-            }
-            .onEnded { v in
-                defer { dragStart = nil; dragCurrent = nil; movingID = nil }
-                guard let s = dragStart else { return }
-                let p = CGPoint(x: v.location.x / w, y: v.location.y / h)
-                if movingID != nil {
-                    studio.moveSelected(dx: p.x - s.x, dy: p.y - s.y)
-                } else {
-                    let rect = CGRect(x: min(s.x, p.x), y: min(s.y, p.y),
-                                      width: abs(p.x - s.x),
-                                      height: max(abs(p.y - s.y), 0.02))
-                    if rect.width > 0.01 {
-                        studio.add(pageIndex: pageIndex, rect: rect, color: color)
-                    }
-                }
-            }
     }
 
     // MARK: Suggestions & audit
@@ -346,7 +352,7 @@ struct ShieldStudioView: View {
     private func scan(_ picked: ScanDocument) async {
         working = true; defer { working = false }
         suggestions = []; located = [:]; studio = ShieldStudioState()
-        pageIndex = 0; audit = []
+        pageIndex = 0; audit = []; transform = ShieldCanvasTransform()
         guard let data = store.data(for: picked) else { return }
         pages = PDFService.pageImages(from: data, maxDimension: 1400)
         let layer = PDFService.extractText(from: data)
@@ -434,6 +440,185 @@ struct ShieldStudioView: View {
             refreshAudit(data: data)
             message = l.s("حُفظت نسخة محمية منفصلة والأصلي لم يتغير. صفحات مصورة دون نص قابل للاستخراج، وتم التحقق قبل الحفظ.",
                           "Separate protected copy saved; original unchanged. Image-only pages with no extractable text, verified before saving.")
+        }
+    }
+}
+
+// MARK: - Canvas touch layer
+// One finger: draw a mark / move a mark / drag a corner, all live
+// under the finger. Two fingers: pinch to zoom around the fingers
+// and drag up/down/left/right to pan. Raw touches (not SwiftUI
+// gestures) so the outer ScrollView never steals the drag and
+// one- vs two-finger modes switch cleanly mid-touch.
+private struct ShieldCanvasTouchView: UIViewRepresentable {
+    var transform: ShieldCanvasTransform
+    var fit: CGSize
+    var viewport: CGSize
+    var regions: [ShieldRegion]
+    var selected: Set<UUID>
+    var onTransform: (ShieldCanvasTransform) -> Void
+    var onDrawChanged: (CGPoint, CGPoint) -> Void
+    var onDrawEnded: (CGRect?) -> Void
+    var onTapRegion: (UUID?) -> Void
+    var onMoveBegan: (UUID) -> [UUID: CGRect]
+    var onMoveChanged: ([UUID: CGRect], Double, Double) -> Void
+    var onResizeBegan: (UUID) -> Void
+    var onResizeChanged: (UUID, ShieldCorner, CGPoint) -> Void
+
+    func makeUIView(context: Context) -> TouchView {
+        let v = TouchView()
+        v.backgroundColor = .clear
+        v.isMultipleTouchEnabled = true
+        return v
+    }
+    func updateUIView(_ v: TouchView, context: Context) {
+        v.config = self
+    }
+
+    final class TouchView: UIView {
+        var config: ShieldCanvasTouchView?
+        private enum Mode {
+            case idle
+            case pendingDraw(start: CGPoint, startNorm: CGPoint)
+            case drawing(startNorm: CGPoint)
+            case pendingMove(id: UUID, start: CGPoint, startNorm: CGPoint)
+            case moving(originals: [UUID: CGRect], startNorm: CGPoint)
+            case resizing(id: UUID, corner: ShieldCorner)
+            case twoFinger(start: ShieldCanvasTransform, doc: CGPoint,
+                           mid: CGPoint, distance: CGFloat)
+        }
+        private var mode: Mode = .idle
+        private var touches: [ObjectIdentifier: CGPoint] = [:]
+
+        private func norm(_ p: CGPoint) -> CGPoint {
+            guard let c = config else { return .zero }
+            let n = c.transform.normalized(p, fit: c.fit, viewport: c.viewport)
+            return CGPoint(x: min(max(n.x, 0), 1), y: min(max(n.y, 0), 1))
+        }
+        private func setAncestorScroll(_ enabled: Bool) {
+            var v: UIView? = superview
+            while let cur = v {
+                if let sv = cur as? UIScrollView { sv.isScrollEnabled = enabled; return }
+                v = cur.superview
+            }
+        }
+
+        override func touchesBegan(_ ts: Set<UITouch>, with event: UIEvent?) {
+            guard let c = config else { return }
+            setAncestorScroll(false)
+            for t in ts { touches[ObjectIdentifier(t)] = t.location(in: self) }
+            if touches.count >= 2 {
+                // Second finger: abandon any one-finger draw, keep any
+                // live move/resize already applied, switch to pan/zoom.
+                if case .drawing = mode { c.onDrawEnded(nil) }
+                if case .pendingDraw = mode { c.onDrawEnded(nil) }
+                let pts = Array(touches.values.prefix(2))
+                let mid = CGPoint(x: (pts[0].x + pts[1].x) / 2,
+                                  y: (pts[0].y + pts[1].y) / 2)
+                mode = .twoFinger(
+                    start: c.transform,
+                    doc: c.transform.normalized(mid, fit: c.fit, viewport: c.viewport),
+                    mid: mid,
+                    distance: max(hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), 1))
+                return
+            }
+            guard let p = ts.first?.location(in: self) else { return }
+            let n = norm(p)
+            // Corner handles first (single selection), generous hit area.
+            if c.selected.count == 1,
+               let region = c.regions.first(where: { c.selected.contains($0.id) }) {
+                for corner in ShieldCorner.allCases {
+                    let hp = c.transform.viewportPoint(
+                        corner.point(in: region.rect), fit: c.fit, viewport: c.viewport)
+                    if hypot(p.x - hp.x, p.y - hp.y) <= 30 {
+                        c.onResizeBegan(region.id)
+                        mode = .resizing(id: region.id, corner: corner)
+                        return
+                    }
+                }
+            }
+            if let hit = c.regions.last(where: { $0.rect.contains(n) }) {
+                mode = .pendingMove(id: hit.id, start: p, startNorm: n)
+            } else {
+                mode = .pendingDraw(start: p, startNorm: n)
+            }
+        }
+
+        override func touchesMoved(_ ts: Set<UITouch>, with event: UIEvent?) {
+            guard let c = config else { return }
+            for t in ts { touches[ObjectIdentifier(t)] = t.location(in: self) }
+            switch mode {
+            case .twoFinger(let start, let doc, _, let startDist):
+                let pts = Array(touches.values.prefix(2))
+                guard pts.count == 2 else { return }
+                let mid = CGPoint(x: (pts[0].x + pts[1].x) / 2,
+                                  y: (pts[0].y + pts[1].y) / 2)
+                let dist = max(hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), 1)
+                c.onTransform(start.zoomed(
+                    to: start.zoom * dist / startDist, docPoint: doc, anchor: mid,
+                    fit: c.fit, viewport: c.viewport))
+            case .pendingDraw(let start, let startNorm):
+                guard let p = ts.first?.location(in: self) else { return }
+                if hypot(p.x - start.x, p.y - start.y) > 4 {
+                    mode = .drawing(startNorm: startNorm)
+                    c.onDrawChanged(startNorm, norm(p))
+                }
+            case .drawing(let startNorm):
+                guard let p = ts.first?.location(in: self) else { return }
+                c.onDrawChanged(startNorm, norm(p))
+            case .pendingMove(let id, let start, let startNorm):
+                guard let p = ts.first?.location(in: self) else { return }
+                if hypot(p.x - start.x, p.y - start.y) > 4 {
+                    let originals = c.onMoveBegan(id)
+                    mode = .moving(originals: originals, startNorm: startNorm)
+                    let n = norm(p)
+                    c.onMoveChanged(originals, n.x - startNorm.x, n.y - startNorm.y)
+                }
+            case .moving(let originals, let startNorm):
+                guard let p = ts.first?.location(in: self) else { return }
+                let n = norm(p)
+                c.onMoveChanged(originals, n.x - startNorm.x, n.y - startNorm.y)
+            case .resizing(let id, let corner):
+                guard let p = ts.first?.location(in: self) else { return }
+                c.onResizeChanged(id, corner, norm(p))
+            case .idle:
+                break
+            }
+        }
+
+        override func touchesEnded(_ ts: Set<UITouch>, with event: UIEvent?) {
+            finish(ts, cancelled: false)
+        }
+        override func touchesCancelled(_ ts: Set<UITouch>, with event: UIEvent?) {
+            finish(ts, cancelled: true)
+        }
+
+        private func finish(_ ts: Set<UITouch>, cancelled: Bool) {
+            guard let c = config else { return }
+            for t in ts { touches.removeValue(forKey: ObjectIdentifier(t)) }
+            if case .twoFinger = mode {
+                if touches.isEmpty { mode = .idle; setAncestorScroll(true) }
+                return
+            }
+            guard touches.isEmpty else { return }
+            defer { mode = .idle; setAncestorScroll(true) }
+            switch mode {
+            case .drawing(let startNorm):
+                guard !cancelled, let p = ts.first?.location(in: self) else {
+                    c.onDrawEnded(nil); return
+                }
+                let n = norm(p)
+                c.onDrawEnded(CGRect(x: min(startNorm.x, n.x),
+                                     y: min(startNorm.y, n.y),
+                                     width: abs(n.x - startNorm.x),
+                                     height: max(abs(n.y - startNorm.y), 0.015)))
+            case .pendingDraw:
+                if !cancelled { c.onTapRegion(nil) }
+            case .pendingMove(let id, _, _):
+                if !cancelled { c.onTapRegion(id) }
+            default:
+                break
+            }
         }
     }
 }
