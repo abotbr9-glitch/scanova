@@ -55,21 +55,31 @@ struct AnnotateView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 if let image = pageImage {
                     GeometryReader { geo in
+                        // Map taps/markers through the actual aspect-fit page
+                        // rect, not the full frame: a landscape page is
+                        // letterboxed, and full-frame mapping put elements
+                        // outside the image (user screenshot). LTR so RTL
+                        // does not mirror x.
+                        let pageRect = SignDocumentView.aspectFitRect(
+                            imageSize: image.size, in: geo.size)
                         ZStack {
                             Image(uiImage: image).resizable().scaledToFit()
                             ForEach(Array(overlays.enumerated()), id: \.offset) { _, overlay in
                                 if overlay.pageIndex == pageIndex {
-                                    marker(overlay, in: geo.size)
+                                    marker(overlay, pageRect: pageRect)
                                 }
                             }
                         }
                         .contentShape(Rectangle())
                         .onTapGesture { location in
-                            tapPoint = CGPoint(x: location.x / geo.size.width,
-                                               y: location.y / geo.size.height)
+                            guard pageRect.contains(location) else { return }
+                            tapPoint = CGPoint(
+                                x: (location.x - pageRect.minX) / pageRect.width,
+                                y: (location.y - pageRect.minY) / pageRect.height)
                             place()
                         }
                     }.frame(maxHeight: 460)
+                    .environment(\.layoutDirection, .leftToRight)
                 }
                 HStack {
                     Button { pageIndex = max(0, pageIndex - 1) } label: {
@@ -94,7 +104,7 @@ struct AnnotateView: View {
                     let kind: PDFService.Overlay.Kind = tool == .note
                         ? .note(pendingText) : .text(pendingText, .systemBlue, 16)
                     overlays.append(.init(pageIndex: pageIndex,
-                        rect: CGRect(x: tapPoint.x, y: tapPoint.y, width: 0.4, height: 0.08),
+                        rect: Self.centeredRect(at: tapPoint, width: 0.4, height: 0.08),
                         kind: kind))
                     pendingText = ""
                 }
@@ -103,14 +113,30 @@ struct AnnotateView: View {
         }
     }
 
-    private func marker(_ overlay: PDFService.Overlay, in size: CGSize) -> some View {
-        let r = CGRect(x: overlay.rect.minX * size.width, y: overlay.rect.minY * size.height,
-                       width: overlay.rect.width * size.width, height: overlay.rect.height * size.height)
+    /// Rect centred exactly on the tap, clamped inside the page.
+    static func centeredRect(at tap: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
+        CGRect(x: min(max(0, tap.x - width / 2), 1 - width),
+               y: min(max(0, tap.y - height / 2), 1 - height),
+               width: width, height: height)
+    }
+    /// Arrow is drawn to the rect's top-right corner, so that corner
+    /// (the tip) is placed exactly on the tap.
+    static func arrowRect(at tap: CGPoint) -> CGRect {
+        let w: CGFloat = 0.15, h: CGFloat = 0.1
+        return CGRect(x: min(max(0, tap.x - w), 1 - w),
+                      y: min(max(0, tap.y), 1 - h), width: w, height: h)
+    }
+    private func marker(_ overlay: PDFService.Overlay, pageRect: CGRect) -> some View {
+        let r = CGRect(x: pageRect.minX + overlay.rect.minX * pageRect.width,
+                       y: pageRect.minY + overlay.rect.minY * pageRect.height,
+                       width: overlay.rect.width * pageRect.width,
+                       height: overlay.rect.height * pageRect.height)
         return Group {
             switch overlay.kind {
             case .highlight: Rectangle().fill(Color.yellow.opacity(0.4)).frame(width: r.width, height: r.height)
             case .rectangle: Rectangle().stroke(Color.red, lineWidth: 2).frame(width: r.width, height: r.height)
             case .arrow: Image(systemName: "arrow.up.right").foregroundStyle(.red)
+                .frame(width: r.width, height: r.height, alignment: .topTrailing)
             case .text(let s, _, _): Text(s).font(.caption).foregroundStyle(.blue)
             case .note(let s): Text(s).font(.caption2).padding(4).background(Color.yellow.opacity(0.8))
             case .image, .redaction: Rectangle().fill(Color.black).frame(width: r.width, height: r.height)
@@ -122,15 +148,15 @@ struct AnnotateView: View {
         case .text, .note: showTextEntry = true
         case .highlight:
             overlays.append(.init(pageIndex: pageIndex,
-                rect: CGRect(x: tapPoint.x, y: tapPoint.y, width: 0.35, height: 0.03),
+                rect: Self.centeredRect(at: tapPoint, width: 0.35, height: 0.03),
                 kind: .highlight(.yellow)))
         case .rectangle:
             overlays.append(.init(pageIndex: pageIndex,
-                rect: CGRect(x: tapPoint.x, y: tapPoint.y, width: 0.25, height: 0.12),
+                rect: Self.centeredRect(at: tapPoint, width: 0.25, height: 0.12),
                 kind: .rectangle(.red)))
         case .arrow:
             overlays.append(.init(pageIndex: pageIndex,
-                rect: CGRect(x: tapPoint.x, y: tapPoint.y, width: 0.15, height: 0.1),
+                rect: Self.arrowRect(at: tapPoint),
                 kind: .arrow(.red)))
         }
     }

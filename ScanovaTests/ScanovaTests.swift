@@ -193,6 +193,45 @@ final class InvoiceExtractorTests: XCTestCase {
         XCTAssertNil(data.invoiceNumber)
     }
 
+    /// Exact text of the user's 5-page test PDF (invoice on page 3):
+    /// every field must come out complete and correct.
+    func testExtractsInvoiceFromMultiPageDocument() {
+        let text = """
+        Page 1 - Personal File
+        Name: Sultan Test
+        Saudi ID: 1234567890
+        Page 3 - Invoice
+        Invoice No: INV-2026-999
+        Store: Big Store
+        Date: 23/12/2026
+        Total: 1499.00 SAR
+        Tax: 195.52 SAR
+        Phone: 0501234567
+        """
+        let data = InvoiceExtractor.extract(from: text)
+        XCTAssertEqual(data.storeName, "Big Store")
+        XCTAssertEqual(data.invoiceNumber, "INV-2026-999")
+        XCTAssertEqual(data.dateText, "23/12/2026")
+        XCTAssertEqual(data.total ?? -1, 1499.00, accuracy: 0.001)
+        XCTAssertEqual(data.tax ?? -1, 195.52, accuracy: 0.001)
+        XCTAssertEqual(data.phone, "0501234567")
+    }
+
+    func testAnnotationRectsLandOnTap() {
+        let tap = CGPoint(x: 0.7, y: 0.3)
+        let box = AnnotateView.centeredRect(at: tap, width: 0.25, height: 0.12)
+        XCTAssertEqual(box.midX, tap.x, accuracy: 0.0001)
+        XCTAssertEqual(box.midY, tap.y, accuracy: 0.0001)
+        let arrow = AnnotateView.arrowRect(at: tap)
+        XCTAssertEqual(arrow.maxX, tap.x, accuracy: 0.0001)  // tip on tap
+        XCTAssertEqual(arrow.minY, tap.y, accuracy: 0.0001)
+        // Clamped inside page at edges
+        let edge = AnnotateView.centeredRect(at: CGPoint(x: 0.99, y: 0.01),
+                                             width: 0.25, height: 0.12)
+        XCTAssertLessThanOrEqual(edge.maxX, 1)
+        XCTAssertGreaterThanOrEqual(edge.minY, 0)
+    }
+
     func testTextWithoutInvoiceDataHasNoTotal() {
         let data = InvoiceExtractor.extract(from: "Just a short note with no numbers.")
         XCTAssertNil(data.total)

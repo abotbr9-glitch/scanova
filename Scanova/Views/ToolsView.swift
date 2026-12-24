@@ -601,7 +601,10 @@ struct InvoiceView: View {
     var body: some View {
         Form {
             Button { pickDoc = true } label: {
-                Label(l.s("اختر مستند فاتورة", "Choose an invoice document"), systemImage: "receipt") }
+                Label(docTitle.isEmpty
+                      ? l.s("اختر مستند فاتورة", "Choose an invoice document")
+                      : l.s("الفاتورة المختارة: \(docTitle)", "Chosen invoice: \(docTitle)"),
+                      systemImage: docTitle.isEmpty ? "receipt" : "checkmark.circle.fill") }
             if let data {
                 Section(l.s("البيانات المستخرجة — راجعها قبل الاعتماد", "Extracted data — review before relying")) {
                     row(l.s("المتجر", "Store"), data.storeName)
@@ -609,6 +612,7 @@ struct InvoiceView: View {
                     row(l.s("التاريخ", "Date"), data.dateText)
                     row(l.s("الضريبة", "Tax"), data.tax.map { String(format: "%.2f", $0) })
                     row(l.s("الإجمالي", "Total"), data.total.map { String(format: "%.2f", $0) })
+                    row(l.s("الجوال", "Phone"), data.phone)
                 }
                 if !data.items.isEmpty {
                     Section(l.s("بنود بأسعار", "Priced lines")) {
@@ -713,6 +717,7 @@ struct RemindersView: View {
     @State private var repeats = false
     @State private var linkedDoc: ScanDocument?
     @State private var pickDoc = false
+    @State private var savedMessage: String?
     var body: some View {
         NavigationStack {
             Form {
@@ -721,15 +726,43 @@ struct RemindersView: View {
                     DatePicker(l.s("الوقت", "Time"), selection: $date)
                     Toggle(l.s("تكرار شهري", "Repeat monthly"), isOn: $repeats)
                     Button { pickDoc = true } label: {
-                        Label(linkedDoc?.title ?? l.s("ربط بمستند (اختياري)", "Link a document (optional)"),
-                              systemImage: "link") }
-                    Button(l.s("إضافة التذكير", "Add Reminder")) {
-                        let reminder = ReminderItem(title: title, fireDate: date,
-                                                    documentID: linkedDoc?.id, repeats: repeats)
+                        Label(linkedDoc.map {
+                                l.s("المستند المختار: \($0.title)", "Chosen document: \($0.title)")
+                              } ?? l.s("ربط بمستند (اختياري)", "Link a document (optional)"),
+                              systemImage: linkedDoc == nil ? "link" : "checkmark.circle.fill") }
+                    if linkedDoc != nil {
+                        Button(role: .destructive) { linkedDoc = nil } label: {
+                            Label(l.s("إلغاء ربط المستند", "Unlink document"),
+                                  systemImage: "xmark.circle") }
+                    }
+                    Button {
+                        // Save always works: an empty title falls back to
+                        // the linked document's name (the old disabled
+                        // grey button read as "no save button" to users).
+                        let name = title.trimmingCharacters(in: .whitespaces)
+                        let reminder = ReminderItem(
+                            title: name.isEmpty ? (linkedDoc?.title
+                                ?? l.s("تذكير", "Reminder")) : name,
+                            fireDate: date, documentID: linkedDoc?.id,
+                            repeats: repeats)
                         store.addReminder(reminder)
-                        Task { await NotificationService.schedule(reminder) }
+                        Task {
+                            let ok = await NotificationService.schedule(reminder)
+                            savedMessage = ok
+                                ? l.s("تم حفظ التذكير ✓ سيصلك تنبيه في الوقت المحدد.",
+                                      "Reminder saved ✓ You will be notified at the set time.")
+                                : l.s("تم حفظ التذكير ✓ لكن الإشعارات غير مفعّلة للتطبيق، فعّلها من إعدادات آيفون حتى يصلك التنبيه.",
+                                      "Reminder saved ✓ but notifications are off for the app; enable them in iPhone Settings to be notified.")
+                        }
                         title = ""
-                    }.disabled(title.isEmpty)
+                    } label: {
+                        Label(l.s("حفظ التذكير", "Save Reminder"),
+                              systemImage: "bell.badge.fill").bold()
+                    }
+                    if let savedMessage {
+                        Label(savedMessage, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green).font(.subheadline)
+                    }
                 }
                 Section(l.s("تذكيراتي", "My Reminders")) {
                     if store.reminders.isEmpty {
@@ -740,6 +773,11 @@ struct RemindersView: View {
                             Text(reminder.title).bold()
                             Text(reminder.fireDate.formatted(date: .abbreviated, time: .shortened))
                                 .font(.caption).foregroundStyle(.secondary)
+                            if let docID = reminder.documentID,
+                               let doc = store.documents.first(where: { $0.id == docID }) {
+                                Label(doc.title, systemImage: "doc.fill")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }.swipeActions {
                             Button(role: .destructive) {
                                 NotificationService.cancel(reminder.id)

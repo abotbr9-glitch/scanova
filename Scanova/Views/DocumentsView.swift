@@ -14,9 +14,11 @@ struct DocumentsView: View {
     @State private var folderFilter: UUID?
     @State private var moveToNewFolder = false
     @State private var moveFolderName = ""
+    @State private var favoritesOnly = false
 
     private var docs: [ScanDocument] {
         var list = store.active
+        if favoritesOnly { list = list.filter(\.isFavorite) }
         if let folderFilter {
             let name = store.folders.first { $0.id == folderFilter }?.name
             list = list.filter { $0.folderID == folderFilter || $0.category == name }
@@ -29,10 +31,14 @@ struct DocumentsView: View {
             VStack(spacing: 0) {
                 folderBar
                 if docs.isEmpty {
-                    EmptyStateView(icon: "folder",
-                        title: l.s("لا مستندات هنا", "Nothing here"),
-                        message: l.s("امسح مستنداً أو انقل ملفات إلى هذا المجلد.",
-                                     "Scan a document or move files into this folder."))
+                    EmptyStateView(icon: favoritesOnly ? "star" : "folder",
+                        title: favoritesOnly ? l.s("لا مفضلة بعد", "No favorites yet")
+                                             : l.s("لا مستندات هنا", "Nothing here"),
+                        message: favoritesOnly
+                            ? l.s("اسحب أي مستند واضغط مفضلة، وستجده هنا.",
+                                  "Swipe any document and tap Favorite; it will appear here.")
+                            : l.s("امسح مستنداً أو انقل ملفات إلى هذا المجلد.",
+                                  "Scan a document or move files into this folder."))
                     Spacer()
                 } else if grid {
                     ScrollView {
@@ -150,9 +156,13 @@ struct DocumentsView: View {
     private var folderBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip(l.s("الكل", "All"), active: folderFilter == nil) { folderFilter = nil }
+                chip(l.s("الكل", "All"), active: folderFilter == nil && !favoritesOnly) {
+                    folderFilter = nil; favoritesOnly = false }
+                chip(l.s("⭐ المفضلة", "⭐ Favorites"), active: favoritesOnly) {
+                    favoritesOnly = true; folderFilter = nil }
                 ForEach(store.folders.filter { $0.parentID == nil }) { folder in
-                    chip(folder.name, active: folderFilter == folder.id) { folderFilter = folder.id }
+                    chip(folder.name, active: folderFilter == folder.id && !favoritesOnly) {
+                        folderFilter = folder.id; favoritesOnly = false }
                         .contextMenu {
                             Button(role: .destructive) { store.deleteFolder(folder.id) } label: {
                                 Label(l.s("حذف المجلد", "Delete Folder"), systemImage: "trash")

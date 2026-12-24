@@ -887,36 +887,82 @@ struct InvoiceData {
     var dateText: String?
     var total: Double?
     var tax: Double?
+    var phone: String?
     var items: [String] = []
 }
 
 enum InvoiceExtractor {
+    /// Label-anchored, line-by-line extraction. The old version took the
+    /// document's first line as the store and a cross-line regex captured
+    /// the word "Invoice" as the number, so a multi-page file (invoice on
+    /// page 3) extracted wrong/incomplete data. Now every field comes
+    /// from its own label line (English or Arabic), amounts parse
+    /// thousands separators, and priced item lines exclude total/tax.
     static func extract(from text: String) -> InvoiceData {
         var data = InvoiceData()
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        data.storeName = lines.first
-        data.dateText = OCRService.dates(in: text).first
-        if let m = OCRService.matches(#"(?i)(?:invoice\s*(?:number|no\.?)?|رقم\s*الفاتورة|فاتورة|رقم|#)\s*[:#]?\s*([A-Z0-9][A-Z0-9\-]{2,})"#,
-                                      text).first {
-            data.invoiceNumber = m.components(separatedBy: CharacterSet(charactersIn: " :#")).last
-        }
-        func amount(near keywords: [String]) -> Double? {
+
+        func value(afterLabels labels: [String]) -> String? {
             for line in lines {
-                let low = line.lowercased()
-                if keywords.contains(where: { low.contains($0) }) {
-                    let nums = OCRService.matches(#"\d+(?:[.,]\d{1,2})?"#, line)
-                    if let last = nums.last {
-                        return Double(last.replacingOccurrences(of: ",", with: "."))
-                    }
+                for label in labels {
+                    let pattern = "(?i)^" + label + #"\s*[:：\-]?\s*(.+)$"#
+                    guard let re = try? NSRegularExpression(pattern: pattern),
+                          let m = re.firstMatch(in: line,
+                              range: NSRange(location: 0, length: (line as NSString).length)),
+                          m.numberOfRanges > 1 else { continue }
+                    let v = (line as NSString).substring(with: m.range(at: 1))
+                        .trimmingCharacters(in: .whitespaces)
+                    if !v.isEmpty { return v }
                 }
             }
             return nil
         }
-        data.total = amount(near: ["الإجمالي", "المجموع", "total", "grand"])
-        data.tax = amount(near: ["ضريبة", "vat", "tax"])
+        func amount(in line: String) -> Double? {
+            let nums = OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?"#, line)
+            guard let last = nums.last else { return nil }
+            return Double(last.replacingOccurrences(of: ",", with: ""))
+        }
+        func amount(afterLabels labels: [String]) -> Double? {
+            for line in lines {
+                let low = line.lowercased()
+                if labels.contains(where: { low.hasPrefix($0) || low.contains($0 + ":") || low.contains($0 + " :") }) {
+                    if let a = amount(in: line) { return a }
+                }
+            }
+            return nil
+        }
+
+        data.storeName = value(afterLabels: ["store", "shop", "merchant", "seller",
+                                             "المتجر", "المحل", "البائع", "الشركة"])
+        data.invoiceNumber = value(afterLabels: [
+            #"invoice\s*(?:number|no\.?|#)"#, "invoice", "رقم الفاتورة", "فاتورة رقم", "الفاتورة"])
+            .flatMap { v in
+                // Keep only the number token, never a following word.
+                OCRService.matches(#"[A-Za-z0-9][A-Za-z0-9\-/]*"#, v).first
+            }
+        if let d = value(afterLabels: ["date", "التاريخ", "تاريخ الفاتورة"]) {
+            data.dateText = OCRService.dates(in: d).first ?? d
+        } else {
+            data.dateText = OCRService.dates(in: text).first
+        }
+        data.total = amount(afterLabels: ["grand total", "total", "الإجمالي", "المجموع", "المبلغ الإجمالي"])
+        data.tax = amount(afterLabels: ["tax", "vat", "الضريبة", "ضريبة القيمة المضافة"])
+        data.phone = value(afterLabels: ["phone", "mobile", "tel", "الجوال", "الهاتف", "رقم الجوال"])
+            .flatMap { OCRService.phones(in: $0).first ?? $0 }
+        if data.storeName == nil {
+            // Single-invoice document with no store label: first line that
+            // is not a page header / invoice heading.
+            data.storeName = lines.first {
+                let low = $0.lowercased()
+                return !low.hasPrefix("page ") && !low.contains("invoice")
+                    && !$0.contains("فاتورة")
+            }
+        }
+        let skip = ["total", "tax", "vat", "الإجمالي", "المجموع", "الضريبة"]
         data.items = lines.filter { line in
             line.range(of: #"\d+[.,]\d{2}"#, options: .regularExpression) != nil
+                && !skip.contains { line.lowercased().contains($0) }
         }
         return data
     }
