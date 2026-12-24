@@ -400,6 +400,13 @@ enum SensitiveShield {
                                       .substring(with: $0.range)).count >= 3
                               })
                     else { continue }
+                    // Value must sit cleanly before its label: a match
+                    // ending in , or ; is the previous field's value
+                    // (e.g. phone before ", Password:") and must not
+                    // claim that range under this kind.
+                    let matched = (prefix as NSString).substring(with: m.range)
+                    guard !matched.hasSuffix(","), !matched.hasSuffix(";")
+                    else { continue }
                     add(kind, NSRange(location: lineStart + m.range.location,
                                       length: m.range.length), strict: false)
                 }
