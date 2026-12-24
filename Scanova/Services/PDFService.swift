@@ -86,6 +86,25 @@ enum PDFService {
     struct LocatedRect: Equatable {
         var pageIndex: Int
         var rect: CGRect   // normalized 0...1, origin top-left
+        var colorRaw: String = ShieldColor.black.rawValue
+    }
+
+    /// Structure facts for Privacy Audit: text layer, annotations,
+    /// non-empty metadata keys. Read-only inspection.
+    static func structureInfo(of data: Data) -> PDFStructureInfo {
+        guard let doc = PDFDocument(data: data) else { return PDFStructureInfo() }
+        var info = PDFStructureInfo(pageCount: doc.pageCount)
+        info.hasTextLayer = !extractText(from: data)
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        info.annotationCount = (0..<doc.pageCount)
+            .reduce(0) { $0 + (doc.page(at: $1)?.annotations.count ?? 0) }
+        if let attrs = doc.documentAttributes {
+            info.metadataKeys = attrs.compactMap { key, value in
+                let s = "\(value)".trimmingCharacters(in: .whitespaces)
+                return s.isEmpty ? nil : "\(key)"
+            }.sorted()
+        }
+        return info
     }
 
     /// Text spellings worth searching for one detected value: as detected,
@@ -351,8 +370,9 @@ enum PDFService {
                 // Burn black into the raster itself before embedding.
                 let burned = UIGraphicsImageRenderer(size: thumb.size).image { c in
                     thumb.draw(at: .zero)
-                    c.cgContext.setFillColor(UIColor.black.cgColor)
                     for r in rects where r.pageIndex == i {
+                        c.cgContext.setFillColor(
+                            (ShieldColor(rawValue: r.colorRaw) ?? .black).uiColor.cgColor)
                         c.cgContext.fill(CGRect(
                             x: r.rect.minX * thumb.size.width,
                             y: r.rect.minY * thumb.size.height,
