@@ -62,7 +62,7 @@ struct ToolsView: View {
         case "merge": MergeSplitView(l: l, merging: true)
         case "split": MergeSplitView(l: l, merging: false)
         case "compare": CompareView(l: l)
-        case "shield": ShieldView(l: l)
+        case "shield": ShieldStudioView(l: l)
         case "invoice": InvoiceView(l: l)
         case "create": CreateDocumentView(l: l)
         case "signatures": SignaturesView(l: l)
