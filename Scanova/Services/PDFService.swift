@@ -70,6 +70,13 @@ enum PDFService {
         guard let doc = PDFDocument(data: data) else { return "" }
         return (0..<doc.pageCount).compactMap { doc.page(at: $0)?.string }.joined(separator: "\n")
     }
+    /// Text per page, in order (empty string for image-only pages).
+    /// Invoice extraction needs real page boundaries so fields from one
+    /// page are never mixed into another page's invoice.
+    static func pageTexts(from data: Data) -> [String] {
+        guard let doc = PDFDocument(data: data) else { return [] }
+        return (0..<doc.pageCount).map { doc.page(at: $0)?.string ?? "" }
+    }
     static func pageImages(from data: Data, maxDimension: CGFloat = 1600) -> [UIImage] {
         guard let doc = PDFDocument(data: data) else { return [] }
         return (0..<doc.pageCount).compactMap { i in
@@ -604,13 +611,18 @@ enum PDFService {
     /// OCR text of every page, for shield detection on imported PDFs that
     /// carry no extractable text.
     static func ocrText(of data: Data) async -> String {
+        await ocrPageTexts(of: data).joined(separator: "\n")
+    }
+
+    /// OCR text per page, in order (invoice extraction keeps pages apart).
+    static func ocrPageTexts(of data: Data) async -> [String] {
         var pages: [String] = []
         for image in pageImages(from: data, maxDimension: 2000) {
             let lines = await OCRService.recognizeLines(image: image)
             pages.append(lines.sorted { $0.rect.minY < $1.rect.minY }
                 .map(\.text).joined(separator: "\n"))
         }
-        return pages.joined(separator: "\n")
+        return pages
     }
 
     // MARK: Page operations
