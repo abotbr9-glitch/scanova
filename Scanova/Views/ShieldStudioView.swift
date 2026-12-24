@@ -128,88 +128,121 @@ struct ShieldStudioView: View {
 
     private var preview: some View {
         GeometryReader { geo in
-            let img = pages[min(pageIndex, pages.count - 1)]
-            let baseW = geo.size.width
-            let baseH = baseW * img.size.height / max(img.size.width, 1)
-            let w = baseW * zoom, h = baseH * zoom
-            ScrollView([.horizontal, .vertical]) {
-                ZStack(alignment: .topLeading) {
-                    Image(uiImage: img).resizable().frame(width: w, height: h)
-                    // Approved suggestions preview (not yet applied).
-                    ForEach(suggestions.filter { $0.status == .approved }, id: \.id) { s in
-                        ForEach(Array((located[s.finding.text] ?? [])
-                            .filter { $0.pageIndex == pageIndex }.enumerated()),
-                                id: \.offset) { _, r in
-                            let e = SensitiveShield.expandedForCoverage(r.rect, value: s.finding.text)
-                            Rectangle().fill(Color.black.opacity(0.85))
-                                .frame(width: e.width * w, height: e.height * h)
-                                .offset(x: e.minX * w, y: e.minY * h)
-                        }
-                    }
-                    ForEach(studio.regions(onPage: pageIndex)) { region in
-                        let r = region.rect
-                        let isSel = studio.selected.contains(region.id)
-                        Rectangle()
-                            .fill(Color(uiColor: region.color.uiColor).opacity(0.9))
-                            .overlay(Rectangle().stroke(isSel ? Theme.sky : Color.clear,
-                                                        lineWidth: 2))
-                            .frame(width: r.width * w, height: r.height * h)
-                            .offset(x: r.minX * w, y: r.minY * h)
-                            .onTapGesture { studio.toggleSelect(region.id) }
-                        if isSel && studio.selected.count == 1 {
-                            Circle().fill(Theme.sky).frame(width: 22, height: 22)
-                                .offset(x: r.maxX * w - 11, y: r.maxY * h - 11)
-                                .gesture(DragGesture()
-                                    .onEnded { v in
-                                        studio.resize(region.id, toBottomRight: CGPoint(
-                                            x: (r.maxX * w + v.translation.width) / w,
-                                            y: (r.maxY * h + v.translation.height) / h))
-                                    })
-                        }
-                    }
-                    if let s = dragStart, let c = dragCurrent, movingID == nil {
-                        Rectangle().fill(Color.black.opacity(0.6))
-                            .frame(width: abs(c.x - s.x) * w, height: abs(c.y - s.y) * h)
-                            .offset(x: min(s.x, c.x) * w, y: min(s.y, c.y) * h)
-                    }
-                }
-                .frame(width: w, height: h)
-                .environment(\.layoutDirection, .leftToRight)
-                .gesture(DragGesture(minimumDistance: 6)
-                    .onChanged { v in
-                        let p = CGPoint(x: v.location.x / w, y: v.location.y / h)
-                        if dragStart == nil {
-                            dragStart = p
-                            if let hit = studio.regions(onPage: pageIndex).last(where: {
-                                $0.rect.contains(p) }) {
-                                movingID = hit.id
-                                if !studio.selected.contains(hit.id) {
-                                    studio.selectOnly(hit.id)
-                                }
-                            }
-                        }
-                        dragCurrent = p
-                    }
-                    .onEnded { v in
-                        defer { dragStart = nil; dragCurrent = nil; movingID = nil }
-                        guard let s = dragStart else { return }
-                        let p = CGPoint(x: v.location.x / w, y: v.location.y / h)
-                        if movingID != nil {
-                            studio.moveSelected(dx: p.x - s.x, dy: p.y - s.y)
-                        } else {
-                            let rect = CGRect(x: min(s.x, p.x), y: min(s.y, p.y),
-                                              width: abs(p.x - s.x),
-                                              height: max(abs(p.y - s.y), 0.02))
-                            if rect.width > 0.01 {
-                                studio.add(pageIndex: pageIndex, rect: rect, color: color)
-                            }
-                        }
-                    })
-            }
+            canvas(width: geo.size.width)
         }
         .frame(height: 360)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.3)))
+    }
+
+    @ViewBuilder
+    private func canvas(width baseW: CGFloat) -> some View {
+        let img: UIImage = pages[min(pageIndex, pages.count - 1)]
+        let baseH: CGFloat = baseW * img.size.height / max(img.size.width, 1)
+        let w: CGFloat = baseW * zoom
+        let h: CGFloat = baseH * zoom
+        ScrollView([.horizontal, .vertical]) {
+            ZStack(alignment: .topLeading) {
+                Image(uiImage: img).resizable().frame(width: w, height: h)
+                approvedOverlay(w: w, h: h)
+                regionsOverlay(w: w, h: h)
+                dragOverlay(w: w, h: h)
+            }
+            .frame(width: w, height: h)
+            .environment(\.layoutDirection, .leftToRight)
+            .gesture(canvasGesture(w: w, h: h))
+        }
+    }
+
+    @ViewBuilder
+    private func approvedOverlay(w: CGFloat, h: CGFloat) -> some View {
+        ForEach(suggestions.filter { $0.status == .approved }, id: \.id) { s in
+            ForEach(approvedRects(for: s), id: \.offset) { item in
+                Rectangle().fill(Color.black.opacity(0.85))
+                    .frame(width: item.rect.width * w, height: item.rect.height * h)
+                    .offset(x: item.rect.minX * w, y: item.rect.minY * h)
+            }
+        }
+    }
+
+    private func approvedRects(for s: ShieldSuggestion)
+        -> [(offset: Int, rect: CGRect)] {
+        (located[s.finding.text] ?? [])
+            .filter { $0.pageIndex == pageIndex }
+            .enumerated()
+            .map { (offset: $0.offset,
+                    rect: SensitiveShield.expandedForCoverage($0.element.rect,
+                                                              value: s.finding.text)) }
+    }
+
+    @ViewBuilder
+    private func regionsOverlay(w: CGFloat, h: CGFloat) -> some View {
+        ForEach(studio.regions(onPage: pageIndex)) { region in
+            regionView(region, w: w, h: h)
+        }
+    }
+
+    @ViewBuilder
+    private func regionView(_ region: ShieldRegion, w: CGFloat, h: CGFloat) -> some View {
+        let r: CGRect = region.rect
+        let isSel: Bool = studio.selected.contains(region.id)
+        Rectangle()
+            .fill(Color(uiColor: region.color.uiColor).opacity(0.9))
+            .overlay(Rectangle().stroke(isSel ? Theme.sky : Color.clear, lineWidth: 2))
+            .frame(width: r.width * w, height: r.height * h)
+            .offset(x: r.minX * w, y: r.minY * h)
+            .onTapGesture { studio.toggleSelect(region.id) }
+        if isSel && studio.selected.count == 1 {
+            Circle().fill(Theme.sky).frame(width: 22, height: 22)
+                .offset(x: r.maxX * w - 11, y: r.maxY * h - 11)
+                .gesture(DragGesture().onEnded { v in
+                    studio.resize(region.id, toBottomRight: CGPoint(
+                        x: (r.maxX * w + v.translation.width) / w,
+                        y: (r.maxY * h + v.translation.height) / h))
+                })
+        }
+    }
+
+    @ViewBuilder
+    private func dragOverlay(w: CGFloat, h: CGFloat) -> some View {
+        if let s = dragStart, let c = dragCurrent, movingID == nil {
+            Rectangle().fill(Color.black.opacity(0.6))
+                .frame(width: abs(c.x - s.x) * w, height: abs(c.y - s.y) * h)
+                .offset(x: min(s.x, c.x) * w, y: min(s.y, c.y) * h)
+        }
+    }
+
+    private func canvasGesture(w: CGFloat, h: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { v in
+                let p = CGPoint(x: v.location.x / w, y: v.location.y / h)
+                if dragStart == nil {
+                    dragStart = p
+                    if let hit = studio.regions(onPage: pageIndex).last(where: {
+                        $0.rect.contains(p) }) {
+                        movingID = hit.id
+                        if !studio.selected.contains(hit.id) {
+                            studio.selectOnly(hit.id)
+                        }
+                    }
+                }
+                dragCurrent = p
+            }
+            .onEnded { v in
+                defer { dragStart = nil; dragCurrent = nil; movingID = nil }
+                guard let s = dragStart else { return }
+                let p = CGPoint(x: v.location.x / w, y: v.location.y / h)
+                if movingID != nil {
+                    studio.moveSelected(dx: p.x - s.x, dy: p.y - s.y)
+                } else {
+                    let rect = CGRect(x: min(s.x, p.x), y: min(s.y, p.y),
+                                      width: abs(p.x - s.x),
+                                      height: max(abs(p.y - s.y), 0.02))
+                    if rect.width > 0.01 {
+                        studio.add(pageIndex: pageIndex, rect: rect, color: color)
+                    }
+                }
+            }
     }
 
     // MARK: Suggestions & audit
