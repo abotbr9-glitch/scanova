@@ -898,3 +898,46 @@ struct ShieldEditState: Equatable {
         undoStack.append(Snapshot(chosen: chosen, manual: manual))
         chosen = next.chosen; manual = next.manual
     }
+}
+
+// MARK: - Invoice extraction
+struct InvoiceData {
+    var storeName: String?
+    var invoiceNumber: String?
+    var dateText: String?
+    var total: Double?
+    var tax: Double?
+    var items: [String] = []
+}
+
+enum InvoiceExtractor {
+    static func extract(from text: String) -> InvoiceData {
+        var data = InvoiceData()
+        let lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        data.storeName = lines.first
+        data.dateText = OCRService.dates(in: text).first
+        if let m = OCRService.matches(#"(?i)(?:invoice\s*(?:number|no\.?)?|رقم\s*الفاتورة|فاتورة|رقم|#)\s*[:#]?\s*([A-Z0-9][A-Z0-9\-]{2,})"#,
+                                      text).first {
+            data.invoiceNumber = m.components(separatedBy: CharacterSet(charactersIn: " :#")).last
+        }
+        func amount(near keywords: [String]) -> Double? {
+            for line in lines {
+                let low = line.lowercased()
+                if keywords.contains(where: { low.contains($0) }) {
+                    let nums = OCRService.matches(#"\d+(?:[.,]\d{1,2})?"#, line)
+                    if let last = nums.last {
+                        return Double(last.replacingOccurrences(of: ",", with: "."))
+                    }
+                }
+            }
+            return nil
+        }
+        data.total = amount(near: ["الإجمالي", "المجموع", "total", "grand"])
+        data.tax = amount(near: ["ضريبة", "vat", "tax"])
+        data.items = lines.filter { line in
+            line.range(of: #"\d+[.,]\d{2}"#, options: .regularExpression) != nil
+        }
+        return data
+    }
+}
