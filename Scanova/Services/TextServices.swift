@@ -95,25 +95,21 @@ enum OCRService {
         }
     }
 
-    /// Tight rectangle covering only `value` inside a recognized
-    /// line — never the whole line. Vision's substring box is used
-    /// only when it is plausibly the size of the value: from a
-    /// multi-line observation it can be a full-width strip covering
-    /// the label, which is rejected in favour of the proportional
-    /// segment. Fragment matching is gone: it matched values on
-    /// unrelated lines and stacked spurious bars.
-    static func rect(of value: String, in line: RecognizedLine) -> CGRect? {
-        guard SensitiveShield.lineContains(line.text, value: value) else { return nil }
-        if let range = SensitiveShield.range(of: value, in: line.text),
-           let box = try? line.candidate.boundingBox(for: range) {
-            let r = SensitiveShield.topLeftRect(fromVisionBox: box.boundingBox)
-            if SensitiveShield.isPlausible(r, value: value),
-               r.height <= line.rect.height * 1.4 {
-                return r
-            }
-        }
-        return SensitiveShield.proportionalRect(
-            lineRect: line.rect, lineText: line.text, value: value)
+    /// Return a rectangle only when Vision can identify the actual
+    /// substring bounds. Character-proportional guesses are unsafe for
+    /// mixed Arabic/Latin bidirectional lines and can cover labels while
+    /// leaving value characters exposed. Uncertain cases require manual
+    /// placement instead of an invented rectangle.
+    static func rect(of value: String, in line: RecognizedLine,
+                     allowPartial: Bool = false) -> CGRect? {
+        guard let range = SensitiveShield.range(
+            of: value, in: line.text,
+            requireTokenBoundaries: !allowPartial),
+              let box = try? line.candidate.boundingBox(for: range) else { return nil }
+        let rect = SensitiveShield.topLeftRect(fromVisionBox: box.boundingBox)
+        guard SensitiveShield.isPlausible(rect, value: value),
+              rect.height <= line.rect.height * 1.4 else { return nil }
+        return rect
     }
 
     /// Crop the line region from the page image and re-OCR it, so
@@ -181,7 +177,7 @@ enum OCRService {
 enum SensitiveKind: String, CaseIterable {
     case email, phone, card, cardExpiry, cvv, iban, bankAccount, routing, swift
     case idNumber, iqama, passport, license, ssn, governmentId, dob, bloodType
-    case nationalAddress, commercialRegister, taxNumber
+    case nationalAddress, residentialAddress, commercialRegister, taxNumber
     case medicalFile, insurancePolicy, plate, vin, employeeId, studentId
     case secret, cryptoWallet, financial, companyId
     func title(_ l: L) -> String {
@@ -204,6 +200,7 @@ enum SensitiveKind: String, CaseIterable {
         case .dob: return l.s("تاريخ ميلاد", "Date of birth")
         case .bloodType: return l.s("فصيلة دم", "Blood type")
         case .nationalAddress: return l.s("عنوان وطني", "National address")
+        case .residentialAddress: return l.s("عنوان سكن", "Residential address")
         case .commercialRegister: return l.s("سجل تجاري", "Commercial register")
         case .taxNumber: return l.s("رقم ضريبي", "Tax/VAT number")
         case .medicalFile: return l.s("رقم ملف طبي", "Medical file")
@@ -236,7 +233,7 @@ enum SensitiveShield {
     /// 2. Standalone strong patterns, validated where a checksum exists
     ///    (card Luhn, SSN ranges, VIN check digit, phone digit count).
     static let labeledPatterns: [(SensitiveKind, [String], String)] = {
-        let token = #"[A-Za-z0-9][A-Za-z0-9\-]{2,30}"#
+        let token = #"[A-Za-z0-9٠-٩][A-Za-z0-9٠-٩\-]{2,30}"#
         return [
             (.secret, ["password", "passcode", "pin code", "pin", "otp", "one[- ]time (?:code|password)",
                        "api key", "secret key", "كلمة المرور", "كلمه المرور", "الرقم السري", "رمز التحقق", "رمز الدخول"],
@@ -244,47 +241,49 @@ enum SensitiveShield {
             (.cvv, ["cvv", "cvc", "security code", "card verification", "رمز تحقق البطاقة"],
              #"[0-9٠-٩]{3,4}"#),
             (.cardExpiry, ["expiry", "expiration", "exp\\. date", "valid thru", "valid through",
-                           "تاريخ الانتهاء", "تاريخ انتهاء البطاقة", "الانتهاء"],
-             #"(?:0[1-9]|1[0-2])\s?/\s?(?:[0-9]{2}|[0-9]{4})"#),
-            (.dob, ["date of birth", "birth ?date", "d\\.o\\.b", "dob", "تاريخ الميلاد", "الميلاد"],
-             #"(?:[0-9]{1,4}[\/\-.][0-9]{1,2}[\/\-.][0-9]{1,4}|[0-9]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9]{4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9]{1,2},?\s+[0-9]{4})"#),
+                           "تاريخ الانتهاء", "تاريخ انتهاء البطاقة", "تاريخ الانتهاء", "تاريخ انتهاء", "الانتهاء"],
+             #"(?:0?[1-9]|1[0-2]|[١-٩]|١[٠-٢])\s?/\s?(?:[0-9٠-٩]{2}|[0-9٠-٩]{4})"#),
+            (.dob, ["date of birth", "birth ?date", "d\\.o\\.b", "dob", "تاريخ الميلاد", "تاريخ ميلاد", "الميلاد"],
+             #"(?:[0-9٠-٩]{1,4}[\/\-.][0-9٠-٩]{1,2}[\/\-.][0-9٠-٩]{1,4}|[0-9٠-٩]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9٠-٩]{4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9٠-٩]{1,2},?\s+[0-9٠-٩]{4})"#),
             (.bloodType, ["blood type", "blood group", "فصيلة الدم", "فصيله الدم"],
              #"(?:AB|A|B|O)\s?[+-]"#),
             (.iqama, ["iqama", "residence permit", "رقم الإقامة", "رقم الاقامة", "الإقامة", "الاقامة"],
-             #"[0-9٠-٩]{10}"#),
+             #"(?<![0-9٠-٩])[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}(?![0-9٠-٩])"#),
             (.idNumber, ["national id", "saudi id", "identity number", "id number", "civil id",
                          "رقم الهوية", "رقم الهويه", "الهوية الوطنية", "الهوية", "الهويه"],
-             #"[0-9٠-٩]{10}"#),
+             #"(?<![0-9٠-٩])[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}(?![0-9٠-٩])"#),
             (.passport, ["passport", "رقم الجواز", "الجواز", "جواز السفر"],
              #"[A-Za-z0-9]{6,12}"#),
             (.license, ["driving licen[cs]e", "driver'?s licen[cs]e", "licen[cs]e number",
                         "رخصة القيادة", "رقم الرخصة", "الرخصة"],
              token),
             (.ssn, ["social security", "ssn", "الضمان الاجتماعي"],
-             #"[0-9]{3}[ \-][0-9]{2}[ \-][0-9]{4}|[0-9]{9}"#),
+             #"[0-9٠-٩]{3}[ \-][0-9٠-٩]{2}[ \-][0-9٠-٩]{4}|[0-9٠-٩]{9}"#),
             (.governmentId, ["national insurance", "nhs number", "medicare", "medicaid",
                              "voter id", "military id", "state id", "emirates id", "qatar id",
-                             "kuwait civil id", "bahrain id", "oman id", "رقم تعريف", "الرقم المدني"],
+                             "kuwait civil id", "bahrain id", "oman id", "رقم تعريف", "الرقم المدني", "رقم ادهار", "رقم بان", "الرقم الضريبي الشخصي"],
              token),
             (.iban, ["iban", "الآيبان", "الايبان", "آيبان", "ايبان"],
-             #"[A-Z]{2}[0-9]{2}(?:[ ]?[A-Za-z0-9]{4}){2,7}(?:[ ]?[A-Za-z0-9]{1,3})?"#),
-            (.swift, ["swift", "bic", "السويفت", "سويفت"],
+             #"[A-Z]{2}[0-9٠-٩]{2}(?:[ ]?[A-Za-z0-9٠-٩]{4}){2,7}(?:[ ]?[A-Za-z0-9٠-٩]{1,3})?"#),
+            (.swift, ["swift", "swift code", "bic", "bank identifier code", "السويفت", "سويفت"],
              #"[A-Za-z]{6}[A-Za-z0-9]{2}(?:[A-Za-z0-9]{3})?"#),
-            (.routing, ["routing number", "routing", "aba number", "رقم التوجيه"],
-             #"[0-9]{9}"#),
-            (.bankAccount, ["account number", "bank account", "account no", "account", "acct",
-                            "رقم الحساب", "الحساب البنكي", "رقم حساب"],
-             #"[0-9](?:[ \-]?[0-9]){5,24}"#),
+            (.routing, ["routing number", "routing", "aba number", "sort code", "bsb", "clabe", "bank code", "رقم التوجيه", "رمز الفرع", "رمز البنك"],
+             #"[0-9٠-٩]{9}"#),
+            (.bankAccount, ["account number", "bank account", "account no", "account", "acct", "checking account", "savings account",
+                            "رقم الحساب", "الحساب البنكي", "رقم حساب", "رقم الحساب البنكي"],
+             #"[0-9٠-٩](?:[ \-]?[0-9٠-٩]){5,24}"#),
             (.card, ["card number", "credit card", "debit card", "رقم البطاقة", "البطاقة"],
-             #"[0-9](?:[ \-]?[0-9]){12,18}"#),
-            (.nationalAddress, ["national address", "short address", "العنوان الوطني", "العنوان المختصر"],
-             #"[A-Za-z]{4}[0-9]{4}"#),
+             #"[0-9٠-٩](?:[ \-]?[0-9٠-٩]){12,18}"#),
+            (.nationalAddress, ["national address", "short address", "national short address", "العنوان الوطني", "العنوان المختصر", "العنوان الوطني المختصر", "رمز العنوان الوطني"],
+             #"[A-Za-z]{4}[0-9]{4}|[A-Za-z]{4}[ \\-]?[0-9]{4}|[A-Za-z]{4}[٠-٩]{4}"#),
+            (.residentialAddress, ["residential address", "home address", "mailing address", "street address", "عنوان السكن", "عنوان سكن", "عنوان المنزل", "العنوان السكني", "عنوان الإقامة"],
+             #"[^\x1F\r\n]{4,100}"#),
             (.commercialRegister, ["commercial register", "commercial registration", "cr number", "cr",
                                    "السجل التجاري", "رقم السجل"],
-             #"[0-9٠-٩]{10}"#),
+             #"(?<![0-9٠-٩])[0-9٠-٩](?:[ \-]?[0-9٠-٩]){9}(?![0-9٠-٩])"#),
             (.taxNumber, ["tax number", "vat number", "tax id", "vat id", "ein",
-                          "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "الضريبي"],
-             #"[0-9](?:[ \-]?[0-9]){8,16}"#),
+                          "الرقم الضريبي", "رقم ضريبي", "رقم ضريبة القيمة المضافة", "الضريبي"],
+             #"[0-9٠-٩](?:[ \-]?[0-9٠-٩]){8,16}"#),
             (.medicalFile, ["patient file", "medical file", "patient id", "medical record",
                             "file number", "الملف الطبي", "ملف طبي", "رقم الملف", "رقم ملف المريض"],
              token),
@@ -302,23 +301,37 @@ enum SensitiveShield {
             (.studentId, ["student id", "student number", "university id",
                           "الرقم الجامعي", "رقم جامعي", "رقم الطالب"],
              token),
-            (.financial, ["salary", "income", "account balance", "balance", "credit limit",
-                          "الراتب", "راتب", "الدخل", "رصيد الحساب", "الرصيد"],
-             #"[0-9](?:[,.]?[0-9]){2,}(?:\s?(?:SAR|USD|EUR|ر\.س|ريال|\$|€))?"#),
-            (.companyId, ["lei", "duns", "company registration", "registration number",
-                          "trade license", "رقم المنشأة", "رقم الشركة", "رخصة تجارية"],
+            (.financial, ["salary", "income", "account balance", "balance", "credit limit", "net worth", "monthly income", "bank balance",
+                          "الراتب", "راتب", "الدخل", "الدخل الشهري", "صافي الدخل", "رصيد الحساب", "الرصيد", "رصيد المحفظة"],
+             #"[0-9٠-٩](?:[,.٫]?[0-9٠-٩]){2,}(?:\s?(?:SAR|USD|EUR|ر\.س|ريال|\$|€))?"#),
+            (.companyId, ["lei", "legal entity identifier", "duns", "duns number", "company registration", "registration number", "business license", "trade license number",
+                          "trade license", "commercial license", "رقم المنشأة", "رقم الشركة", "رخصة تجارية", "رقم الترخيص التجاري"],
              token),
             (.routing, ["sort code", "bsb", "clabe", "رمز الفرع"],
-             #"[0-9]{2}[ \-]?[0-9]{2}[ \-]?[0-9]{2}|[0-9]{6}|[0-9]{18}"#),
-            (.governmentId, ["aadhaar", "pan card", "cpf", "cnpj", "curp", "dni", "nie",
-                             "codice fiscale", "bsn", "pesel", "رقم الإقامة الموحد"],
-             token),
-            (.secret, ["bearer token", "access token", "refresh token", "private key",
-                       "seed phrase", "recovery phrase", "رمز الدخول السري", "المفتاح الخاص"],
+             #"[0-9٠-٩]{2}[ \-]?[0-9٠-٩]{2}[ \-]?[0-9٠-٩]{2}|[0-9٠-٩]{6}|[0-9٠-٩]{18}"#),
+            (.governmentId, ["aadhaar", "aadhaar number"], #"[0-9٠-٩]{4}[ -]?[0-9٠-٩]{4}[ -]?[0-9٠-٩]{4}"#),
+            (.governmentId, ["pan", "pan card"], #"[A-Za-z]{5}[0-9]{4}[A-Za-z]"#),
+            (.governmentId, ["cpf"], #"[0-9]{3}[.]?[0-9]{3}[.]?[0-9]{3}[-]?[0-9]{2}"#),
+            (.governmentId, ["cnpj"], #"[0-9]{2}[.]?[0-9]{3}[.]?[0-9]{3}[/]?[0-9]{4}[-]?[0-9]{2}"#),
+            (.governmentId, ["curp"], #"[A-Za-z]{4}[0-9]{6}[HMhm][A-Za-z]{5}[A-Za-z0-9]{2}"#),
+            (.governmentId, ["dni"], #"[0-9]{7,8}[A-Za-z]"#),
+            (.governmentId, ["nie"], #"[XYZxyz][0-9]{7}[A-Za-z]"#),
+            (.governmentId, ["codice fiscale"], #"[A-Za-z]{6}[0-9]{2}[A-EHLMPR-Taehlmpr-t][0-9]{2}[A-Za-z][0-9]{3}[A-Za-z]"#),
+            (.governmentId, ["bsn"], #"[0-9]{9}"#),
+            (.governmentId, ["pesel"], #"[0-9]{11}"#),
+            (.governmentId, ["رقم الإقامة الموحد"], token),
+            (.cryptoWallet, ["digital wallet", "wallet address", "wallet id", "crypto wallet", "محفظة رقمية", "المحفظة الرقمية", "عنوان المحفظة", "رقم المحفظة"],
+             #"[A-Za-z0-9:_\\-]{4,128}"#),
+            (.secret, ["bearer token", "access token", "refresh token", "api token", "wallet seed", "recovery seed",
+                       "رمز الدخول السري"],
              #"\S{4,128}"#),
-            (.phone, ["phone", "mobile", "telephone", "cell", "whatsapp",
-                      "رقم الجوال", "الجوال", "الهاتف", "رقم الهاتف"],
-             #"\+?[0-9][0-9\s\-()]{6,}[0-9]"#),
+            (.secret, ["private key", "private key material", "المفتاح الخاص"],
+             #"(?:-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{20,4096}?-----END [A-Z ]*PRIVATE KEY-----|\S{4,128})"#),
+            (.secret, ["mnemonic", "seed phrase", "recovery phrase", "recovery words", "العبارة السرية", "عبارة الاسترداد"],
+             #"(?:[^\x1F\r\n]+[ \t]+){2,23}[^\x1F\r\n]+"#),
+            (.phone, ["phone", "mobile", "telephone", "telephone number", "landline", "land line", "fixed line", "home phone", "office phone", "cell", "whatsapp",
+                      "رقم الجوال", "الجوال", "الهاتف", "رقم الهاتف", "الهاتف الثابت", "رقم الهاتف الثابت", "هاتف ثابت", "هاتف المنزل"],
+             #"\+?[0-9٠-٩][0-9٠-٩\s\-()]{6,}[0-9٠-٩]"#),
             (.email, ["email", "e-mail", "البريد الإلكتروني", "البريد الالكتروني", "الإيميل", "الايميل"],
              #"[\w.+-]+@[\w-]+\.[\w.]+"#),
         ]
@@ -327,6 +340,9 @@ enum SensitiveShield {
     static func detect(in text: String) -> [SensitiveFinding] {
         let labeled = labeledPatterns
         let standalone: [(SensitiveKind, String)] = [
+            (.secret, #"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{20,4096}?-----END [A-Z ]*PRIVATE KEY-----"#),
+            (.secret, #"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,255}\b|\bgithub_pat_[A-Za-z0-9_]{20,255}\b"#),
+            (.secret, #"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"#),
             (.email, #"[\w.+-]+@[\w-]+\.[\w.]+"#),
             (.iban, #"\b[A-Z]{2}[0-9]{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b"#),
             (.cryptoWallet, #"\b0x[0-9a-fA-F]{40}\b|\bbc1[ac-hj-np-z02-9]{11,71}\b|\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b"#),
@@ -348,6 +364,17 @@ enum SensitiveShield {
         let full = NSRange(location: 0, length: ns.length)
         func add(_ kind: SensitiveKind, _ range: NSRange, strict: Bool) {
             guard range.location != NSNotFound, range.length > 0 else { return }
+            // A Saudi CR number is ten digits and can resemble a national ID.
+            // Preserve the explicit CR label's semantic kind instead of
+            // letting the earlier standalone ID detector claim the same span.
+            if kind == .idNumber {
+                let prefixStart = max(0, range.location - 48)
+                let prefix = ns.substring(with: NSRange(
+                    location: prefixStart, length: range.location - prefixStart))
+                if prefix.range(
+                    of: #"(?i)(?:cr\s*(?:number|no\.?)?|commercial\s+registr(?:y|ation)|السجل التجاري|رقم السجل)\s*[:：#-]?\s*$"#,
+                    options: .regularExpression) != nil { return }
+            }
             let value = ns.substring(with: range)
                 .trimmingCharacters(in: .whitespaces)
             guard !value.isEmpty, valid(kind, value, strict: strict) else { return }
@@ -357,6 +384,22 @@ enum SensitiveShield {
             if findings.contains(where: { NSIntersectionRange($0.range, r).length > 0 }) { return }
             findings.append(SensitiveFinding(kind: kind, text: value, range: r))
         }
+        // High-confidence secret formats are registered before broad label rules.
+        // This preserves a complete PEM block instead of allowing a shorter
+        // label-derived fragment to win the overlap check.
+        for (kind, pattern) in standalone {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
+            for m in re.matches(in: text, range: full) { add(kind, m.range, strict: true) }
+        }
+        // Explicit credential assignment pass: handles password/OTP values
+        // even when punctuation or mixed-script labels confuse the generic parser.
+        let credentialPattern = #"(?i)(?<![A-Za-z])(?:password|passcode|pin(?:[ \t]+code)?|otp|one[- ]time[ \t]+(?:code|password)|كلمة المرور|كلمه المرور|الرقم السري|رمز التحقق|رمز الدخول)[ \t]*[:：=][ \t]*([^\s,;]{4,128})"#
+        if let credentialRegex = try? NSRegularExpression(pattern: credentialPattern) {
+            for match in credentialRegex.matches(in: text, range: full) where match.numberOfRanges > 1 {
+                add(.secret, match.range(at: 1), strict: false)
+            }
+        }
+
         for (kind, labels, value) in labeled {
             let labelAlt = labels.joined(separator: "|")
             // Label and value must share one line ([ \t], never \n):
@@ -364,11 +407,11 @@ enum SensitiveShield {
             // line's first token, and vice versa.
             let patterns = [
                 "(?i)(?<![A-Za-z])(?:\(labelAlt))(?![A-Za-z])"
-                    + #"[ \t]*(?:no\.?|number|#|رقم)?[ \t]*[:：\-]?[ \t]*("# + value + ")",
+                    + #"[ \t\x1F]*(?:no\.?|number|#|رقم)?[ \t\x1F]*[:：\-]?[ \t\x1F]*("# + value + ")",
                 // RTL extraction order: value stored before its label
                 // (e.g. "15000 :الراتب", "998877 :الملف الطبي").
                 "(?i)(?<![A-Za-z0-9])(" + value + ")"
-                    + #"[ \t]*[:：\-]?[ \t]*(?:\(labelAlt))(?![A-Za-z])"#,
+                    + "[ \\t\\x1F]*[:：\\-]?[ \\t\\x1F]*(?:" + labelAlt + ")(?![A-Za-z])",
             ]
             for pattern in patterns {
                 guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
@@ -376,10 +419,6 @@ enum SensitiveShield {
                     add(kind, m.range(at: 1), strict: false)
                 }
             }
-        }
-        for (kind, pattern) in standalone {
-            guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
-            for m in re.matches(in: text, range: full) { add(kind, m.range, strict: true) }
         }
         return findings.sorted { $0.range.location < $1.range.location }
     }
@@ -444,6 +483,33 @@ enum SensitiveShield {
     }
 
     // MARK: Placement geometry (normalized 0...1, origin top-left)
+
+    /// Group OCR observations that share the same horizontal table row.
+    /// Only vertical overlap/alignment is used; columns are ordered left-to-right
+    /// so both LTR and RTL label/value order can be recognized without
+    /// estimating a value's position from the label.
+    static func groupedOCRRows(rects: [CGRect]) -> [[Int]] {
+        let ordered = rects.indices.sorted { rects[$0].midY < rects[$1].midY }
+        var rows: [[Int]] = []
+        for index in ordered {
+            let candidate = rects[index]
+            let rowIndex = rows.indices.reversed().first { row in
+                rows[row].contains { otherIndex in
+                    let other = rects[otherIndex]
+                    let overlap = min(other.maxY, candidate.maxY)
+                        - max(other.minY, candidate.minY)
+                    let minHeight = max(0.0001, min(other.height, candidate.height))
+                    let verticalOverlap = overlap > 0 && overlap / minHeight >= 0.45
+                    let alignedCenters = abs(other.midY - candidate.midY)
+                        <= max(other.height, candidate.height) * 0.55
+                    return verticalOverlap || alignedCenters
+                }
+            }
+            if let rowIndex { rows[rowIndex].append(index) }
+            else { rows.append([index]) }
+        }
+        return rows.map { row in row.sorted { rects[$0].minX < rects[$1].minX } }
+    }
 
     /// Vision boxes are normalized with origin bottom-left.
     static func topLeftRect(fromVisionBox box: CGRect) -> CGRect {
@@ -550,9 +616,10 @@ enum SensitiveShield {
     /// must be non-alphanumeric. Substring/fragment matching is
     /// forbidden — it masked letters inside labels ("o" of blood
     /// type inside "National", CVV digits inside longer numbers).
-    static func range(of value: String, in line: String) -> Range<String.Index>? {
+    static func range(of value: String, in line: String,
+                      requireTokenBoundaries: Bool = true) -> Range<String.Index>? {
         if let r = line.range(of: value, options: .caseInsensitive),
-           hasTokenBoundaries(line, r) { return r }
+           (!requireTokenBoundaries || hasTokenBoundaries(line, r)) { return r }
         var normalized = ""
         var map: [String.Index] = []
         for index in line.indices {
@@ -567,7 +634,7 @@ enum SensitiveShield {
             let start = normalized.distance(from: normalized.startIndex, to: hit.lowerBound)
             let end = normalized.distance(from: normalized.startIndex, to: hit.upperBound)
             let r = map[start] ..< line.index(after: map[end - 1])
-            if hasTokenBoundaries(line, r) { return r }
+            if !requireTokenBoundaries || hasTokenBoundaries(line, r) { return r }
             from = normalized.index(after: hit.lowerBound)
         }
         return nil

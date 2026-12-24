@@ -211,6 +211,9 @@ enum PDFService {
         for image in images {
             linesByPage.append(await OCRService.recognizeLines(image: image))
         }
+        let rowGroupsByPage = linesByPage.map { lines in
+            SensitiveShield.groupedOCRRows(rects: lines.map(\.rect))
+        }
         let pageTexts: [String] = {
             guard let doc = PDFDocument(data: data) else { return [] }
             return (0..<doc.pageCount).map { doc.page(at: $0)?.string ?? "" }
@@ -232,7 +235,6 @@ enum PDFService {
                 }
             }
             // Label lines prove presence even when bidi dropped letters.
-            var labelLines: [Int: [OCRService.RecognizedLine]] = [:]
             for (index, lines) in linesByPage.enumerated() {
                 for line in lines {
                     let hasLabel = kinds.contains {
@@ -242,16 +244,33 @@ enum PDFService {
                     if hasValue && (!isShort || hasLabel) {
                         presentPages.insert(index)
                     }
-                    if hasLabel && (hasValue || hasFragment || isShort) {
-                        labelLines[index, default: []].append(line)
-                        if hasFragment { presentPages.insert(index) }
+                    if hasLabel && (hasValue || hasFragment || isShort),
+                       hasFragment {
+                        presentPages.insert(index)
+                    }
+                }
+            }
+            for (index, groups) in rowGroupsByPage.enumerated() where index < images.count {
+                for group in groups {
+                    let rowLines = group.map { linesByPage[index][$0] }
+                    let rowText = rowLines.map(\.text).joined(separator: "\u{1F}")
+                    let hasLabel = kinds.contains { SensitiveShield.lineHasLabel(rowText, kind: $0) }
+                    let hasValue = SensitiveShield.lineContains(rowText, value: value)
+                    let hasFragment = SensitiveShield.lineContainsFragment(rowText, value: value)
+                    guard hasLabel && (hasValue || hasFragment) else { continue }
+                    presentPages.insert(index)
+                    for line in rowLines where SensitiveShield.lineContains(line.text, value: value) {
+                        if let rect = await OCRService.croppedRect(of: value, in: line, image: images[index])
+                            ?? OCRService.rect(of: value, in: line),
+                           SensitiveShield.isPlausible(rect, value: value) {
+                            hits.append(LocatedRect(pageIndex: index, rect: rect))
+                        }
                     }
                 }
             }
             for index in presentPages.sorted()
             where !hits.contains(where: { $0.pageIndex == index }) {
                 guard index < linesByPage.count, index < images.count else { continue }
-                var placed = false
                 for line in linesByPage[index]
                 where SensitiveShield.lineContains(line.text, value: value)
                     && (!isShort || kinds.contains {
@@ -260,26 +279,12 @@ enum PDFService {
                         of: value, in: line, image: images[index])
                         ?? OCRService.rect(of: value, in: line) {
                         hits.append(LocatedRect(pageIndex: index, rect: rect))
-                        placed = true
                     }
                 }
-                if !placed {
-                    // Exact value unreadable on this page but its label
-                    // line is here: cover the non-label segment only.
-                    for line in labelLines[index] ?? [] {
-                        for kind in kinds {
-                            if let rect = SensitiveShield.labelAnchoredRect(
-                                lineRect: line.rect, lineText: line.text, kind: kind),
-                               SensitiveShield.isPlausible(rect, value: value)
-                                || rect.width >= CGFloat(value.count) * line.rect.height * 0.3 {
-                                hits.append(LocatedRect(pageIndex: index, rect: rect))
-                                placed = true
-                                break
-                            }
-                        }
-                        if placed { break }
-                    }
-                }
+                // A label plus only a partial OCR match proves that a
+                // value may be present, but not its full position. Such
+                // values remain missing and block saving until manually
+                // placed; never guess a non-label segment on a bidi line.
             }
             // Cross-check short/medium values (OTP, password, medical
             // file, IDs) against OCR label lines even when the text
@@ -377,8 +382,7 @@ enum PDFService {
                                   rects: [LocatedRect]) async -> Bool {
         guard verifyRedacted(out, original: original, values: values) else { return false }
         let ocr = await ocrText(of: out)
-        for value in values
-        where SensitiveShield.normalizedForMatch(value).count >= 4 {
+        for value in values {
             if SensitiveShield.lineContains(ocr, value: value) { return false }
         }
         let refound = SensitiveShield.detect(in: ocr)
@@ -389,9 +393,11 @@ enum PDFService {
         }
         // Inside each burned region OCR must read nothing.
         let images = pageImages(from: out, maxDimension: 2000)
+        guard images.count == pageCount(of: out) else { return false }
         let origDoc = PDFDocument(data: original)
-        for r in rects where r.pageIndex < images.count {
-            guard let cg = images[r.pageIndex].cgImage else { continue }
+        for r in rects {
+            guard r.pageIndex >= 0, r.pageIndex < images.count,
+                  let cg = images[r.pageIndex].cgImage else { return false }
             // Map original-page-normalized rect into the A4 output page
             // (same aspect-fit math as redactPermanent).
             var frac = r.rect
@@ -409,10 +415,22 @@ enum PDFService {
                                y: frac.minY * CGFloat(cg.height),
                                width: frac.width * CGFloat(cg.width),
                                height: frac.height * CGFloat(cg.height))
-            guard pixel.width > 8, pixel.height > 8,
-                  let crop = cg.cropping(to: pixel) else { continue }
+            let boundedPixel = pixel.integral.intersection(
+                CGRect(x: 0, y: 0, width: CGFloat(cg.width), height: CGFloat(cg.height)))
+            guard boundedPixel.width > 8, boundedPixel.height > 8,
+                  let crop = cg.cropping(to: boundedPixel) else { return false }
             let text = await OCRService.recognize(image: UIImage(cgImage: crop)).text
-            if SensitiveShield.normalizedForMatch(text).count > 2 { return false }
+            let normalized = SensitiveShield.normalizedForMatch(text)
+            for value in values {
+                let needle = SensitiveShield.normalizedForMatch(value)
+                let exact = SensitiveShield.lineContains(text, value: value)
+                if exact || (needle.count >= 3 && normalized.contains(needle))
+                    || (needle.count > 6
+                        && (normalized.contains(String(needle.prefix(6)))
+                            || normalized.contains(String(needle.suffix(6))))) {
+                    return false
+                }
+            }
         }
         return true
     }
@@ -467,33 +485,35 @@ enum PDFService {
         else { return nil }
         var repairs: [LocatedRect] = []
         let images = pageImages(from: out, maxDimension: 2000)
+        guard images.count == pageCount(of: out) else { return nil }
         for (index, image) in images.enumerated() {
             for line in await OCRService.recognizeLines(image: image) {
                 let lineNorm = SensitiveShield.normalizedForMatch(line.text)
                 for value in values {
                     let needle = SensitiveShield.normalizedForMatch(value)
-                    guard needle.count >= 3 else { continue }
+                    guard !needle.isEmpty else { continue }
                     let exact = SensitiveShield.lineContains(line.text, value: value)
                     let fragment = needle.count > 6
                         && (lineNorm.contains(String(needle.prefix(6)))
                             || lineNorm.contains(String(needle.suffix(6))))
                     let embedded = needle.count >= 6 && lineNorm.contains(needle)
                     guard exact || fragment || embedded else { continue }
-                    // Segment OCR actually read: exact value segment,
-                    // else the readable fragment's segment, else the
-                    // non-label part of the line.
+                    // Segment OCR actually read: exact value or a
+                    // measured partial substring. Never substitute a
+                    // whole line when the substring geometry is unknown.
                     var segment = exact
                         ? OCRService.rect(of: value, in: line) : nil
                     if segment == nil, fragment {
                         let frag = lineNorm.contains(String(needle.prefix(6)))
                             ? String(value.prefix(6)) : String(value.suffix(6))
-                        segment = SensitiveShield.proportionalRect(
-                            lineRect: line.rect, lineText: line.text, value: frag)
+                        segment = OCRService.rect(of: frag, in: line, allowPartial: true)
                     }
-                    let outRect = segment ?? line.rect
+                    // No full-line fallback: it can turn an OCR mismatch
+                    // into a black bar over the field label.
+                    guard let outRect = segment else { return nil }
                     let orig = originalRect(fromOutput: outRect,
                                             pageIndex: index, original: original)
-                    guard orig.width > 0, orig.height > 0 else { continue }
+                    guard orig.width > 0, orig.height > 0 else { return nil }
                     repairs.append(LocatedRect(
                         pageIndex: index,
                         rect: repairExpanded(orig, value: value, round: round)))
@@ -504,8 +524,9 @@ enum PDFService {
         // unreadable; label-edge letters are not value leakage and
         // must not false-reject forever (2612240118).
         let origDoc = PDFDocument(data: original)
-        for r in rects where r.pageIndex < images.count {
-            guard let cg = images[r.pageIndex].cgImage else { continue }
+        for r in rects {
+            guard r.pageIndex >= 0, r.pageIndex < images.count,
+                  let cg = images[r.pageIndex].cgImage else { return nil }
             var frac = r.rect
             if let bounds = origDoc?.page(at: r.pageIndex)?.bounds(for: .mediaBox),
                bounds.width > 0, bounds.height > 0 {
@@ -521,14 +542,16 @@ enum PDFService {
                                y: frac.minY * CGFloat(cg.height),
                                width: frac.width * CGFloat(cg.width),
                                height: frac.height * CGFloat(cg.height))
-            guard pixel.width > 8, pixel.height > 8,
-                  let crop = cg.cropping(to: pixel) else { continue }
+            let boundedPixel = pixel.integral.intersection(
+                CGRect(x: 0, y: 0, width: CGFloat(cg.width), height: CGFloat(cg.height)))
+            guard boundedPixel.width > 8, boundedPixel.height > 8,
+                  let crop = cg.cropping(to: boundedPixel) else { return nil }
             let text = await OCRService.recognize(image: UIImage(cgImage: crop)).text
             let norm = SensitiveShield.normalizedForMatch(text)
             for value in values {
                 let needle = SensitiveShield.normalizedForMatch(value)
-                guard needle.count >= 3 else { continue }
-                if norm.contains(needle)
+                let exact = SensitiveShield.lineContains(text, value: value)
+                if exact || (needle.count >= 3 && norm.contains(needle))
                     || (needle.count > 6
                         && (norm.contains(String(needle.prefix(6)))
                             || norm.contains(String(needle.suffix(6))))) {
@@ -583,6 +606,22 @@ enum PDFService {
 
     /// OCR text of every page, for shield detection on imported PDFs that
     /// carry no extractable text.
+    /// OCR text arranged by visual table rows rather than raw top-to-bottom
+    /// observations. This lets label and value cells on the same row be
+    /// detected together while preserving each cell's own geometry in locate().
+    static func ocrRowText(of data: Data) async -> String {
+        var pages: [String] = []
+        for image in pageImages(from: data, maxDimension: 2000) {
+            let lines = await OCRService.recognizeLines(image: image)
+            let rows = SensitiveShield.groupedOCRRows(rects: lines.map(\.rect))
+            let text = rows.map { indices in
+                indices.map { lines[$0].text }.joined(separator: "\u{1F}")
+            }.joined(separator: "\n")
+            pages.append(text)
+        }
+        return pages.joined(separator: "\n")
+    }
+
     static func ocrText(of data: Data) async -> String {
         var pages: [String] = []
         for image in pageImages(from: data, maxDimension: 2000) {

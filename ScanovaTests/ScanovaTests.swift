@@ -116,6 +116,18 @@ final class SensitiveShieldTests: XCTestCase {
         }
     }
 
+    func testDetectsPrivateKeyBlocksAndJWTTokens() {
+        let pem = """
+        -----BEGIN PRIVATE KEY-----
+        MIIEvQIBADANBgkqhkiG9w0BAQEFAASC
+        -----END PRIVATE KEY-----
+        """
+        let privateKey = SensitiveShield.detect(in: pem).first { $0.kind == .secret }
+        XCTAssertTrue(privateKey?.text.contains("BEGIN PRIVATE KEY") ?? false)
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        XCTAssertTrue(hasKind(.secret, in: jwt))
+    }
+
     func testDetectsUSAndSecretKinds() {
         let input = "SSN: 123-45-6789, call +1 555-123-4567, Password: hunter2secret"
         XCTAssertTrue(hasKind(.ssn, in: input))
@@ -123,11 +135,120 @@ final class SensitiveShieldTests: XCTestCase {
         XCTAssertTrue(hasKind(.secret, in: input))
     }
 
+    func testExpandedInternationalSensitiveLabels() {
+        let input = """
+        Aadhaar: 1234 5678 9012
+        PAN: ABCDE1234F
+        CPF: 123.456.789-09
+        CNPJ: 12.345.678/0001-95
+        CURP: ABCD900101HDFXXX09
+        DNI: 12345678Z
+        NIE: X1234567L
+        Codice Fiscale: RSSMRA85T10A562S
+        BSN: 123456782
+        PESEL: 44051401458
+        LEI: 5493001KJTIIGC8Y1R12
+        DUNS: 123456789
+        Sort Code: 12-34-56
+        BSB: 062-000
+        CLABE: 032180000118359719
+        Digital Wallet: wallet_ABC12345
+        Landline: 0112345678
+        Fixed Line: 0123456789
+        """
+        for kind: SensitiveKind in [.governmentId, .companyId, .routing, .cryptoWallet, .phone] {
+            XCTAssertTrue(hasKind(kind, in: input), "missing \\(kind)")
+        }
+    }
+
+    func testArabicIndicDigitsAcrossSensitiveBankAndContactFields() {
+        let input = """
+        رقم الحساب: ٦٠٨٠١٠١٦٧٥١٩
+        رقم التوجيه: ٠٢١٠٠٠٠٢١
+        رقم ضريبي: ٣٠٠١٢٣٤٥٦٧٠٠٠٠٣
+        رقم الهاتف الثابت: ٠١١٢٣٤٥٦٧٨
+        تاريخ انتهاء: ١٢/٢٨
+        """
+        for kind: SensitiveKind in [.bankAccount, .routing, .taxNumber, .phone, .cardExpiry] {
+            XCTAssertTrue(hasKind(kind, in: input), "missing Arabic-digit value for \(kind)")
+        }
+    }
+
+    func testArabicExpandedExpiryAndResidentialLabels() {
+        let input = """
+        تاريخ انتهاء: ١٢/٢٨
+        الهاتف الثابت: ٠١١٢٣٤٥٦٧٨
+        العنوان الوطني المختصر: RRRD2929
+        """
+        XCTAssertTrue(hasKind(.cardExpiry, in: input))
+        XCTAssertTrue(hasKind(.phone, in: input))
+        XCTAssertTrue(hasKind(.nationalAddress, in: input))
+    }
+
+    func testRecoveryPhraseCapturesAllWordsFromOneCell() {
+        let phrase = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu"
+        let row = "Recovery Phrase:\u{1F}\(phrase)"
+        let finding = SensitiveShield.detect(in: row).first { $0.kind == .secret }
+        XCTAssertEqual(finding?.text, phrase)
+        let arabicRow = "\(phrase)\u{1F}عبارة الاسترداد"
+        let arabicFinding = SensitiveShield.detect(in: arabicRow).first { $0.kind == .secret }
+        XCTAssertEqual(arabicFinding?.text, phrase)
+    }
+
+    func testResidentialAddressIsCapturedFromItsOwnTableCell() {
+        let row = "Residential Address:\u{1F}123 Main Street, Riyadh"
+        let finding = SensitiveShield.detect(in: row).first { $0.kind == .residentialAddress }
+        XCTAssertEqual(finding?.text, "123 Main Street, Riyadh")
+        let arabicRow = "123 Main Street, Riyadh\u{1F}عنوان السكن"
+        let arabicFinding = SensitiveShield.detect(in: arabicRow).first { $0.kind == .residentialAddress }
+        XCTAssertEqual(arabicFinding?.text, "123 Main Street, Riyadh")
+    }
+
+    func testTableRowGroupingKeepsColumnsTogetherAndRowsSeparate() {
+        let rects = [
+            CGRect(x: 0.08, y: 0.10, width: 0.18, height: 0.02),
+            CGRect(x: 0.62, y: 0.102, width: 0.16, height: 0.02),
+            CGRect(x: 0.08, y: 0.16, width: 0.18, height: 0.02),
+            CGRect(x: 0.62, y: 0.162, width: 0.16, height: 0.02)
+        ]
+        let rows = SensitiveShield.groupedOCRRows(rects: rects)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0], [0, 1])
+        XCTAssertEqual(rows[1], [2, 3])
+        XCTAssertTrue(hasKind(.passport, in: "Passport No A12345678"))
+        XCTAssertTrue(hasKind(.passport, in: "A12345678 جواز السفر"))
+    }
+
     func testDetectsArabicLabeledKinds() {
         let input = "رقم الهوية: 1098765439\nفصيلة الدم: AB-\nرقم الحساب: 608010167519\nرقم الجوال: 0555950744"
         for kind: SensitiveKind in [.idNumber, .bloodType, .bankAccount, .phone] {
             XCTAssertTrue(hasKind(kind, in: input), "missing \(kind)")
         }
+    }
+
+    func testDetectsSpacedArabicIdentityAndOTPValues() {
+        let input = """
+        رقم الهوية: ١٢٣٤ ٥٦٧ ٨٩٠
+        Iqama No: 2345-678-901
+        CR Number: 1010 123456
+        OTP: 456789
+        Email: sultan.test@example.com
+        """
+        let findings = SensitiveShield.detect(in: input)
+        XCTAssertTrue(findings.contains { $0.kind == .idNumber && $0.text == "١٢٣٤ ٥٦٧ ٨٩٠" })
+        XCTAssertTrue(findings.contains { $0.kind == .iqama && $0.text == "2345-678-901" })
+        XCTAssertTrue(findings.contains { $0.kind == .commercialRegister && $0.text == "1010 123456" })
+        XCTAssertTrue(findings.contains { $0.kind == .secret && $0.text == "456789" })
+        XCTAssertTrue(findings.contains { $0.kind == .email && $0.text == "sultan.test@example.com" })
+        XCTAssertFalse(hasKind(.idNumber, in: "National ID: 12345678901"))
+        XCTAssertFalse(hasKind(.iqama, in: "Iqama: 23456789012"))
+    }
+
+    func testPartialOCRRangeIsOptInOnly() {
+        let line = "National ID: 1234567890"
+        XCTAssertNil(SensitiveShield.range(of: "456789", in: line))
+        XCTAssertNotNil(SensitiveShield.range(
+            of: "456789", in: line, requireTokenBoundaries: false))
     }
 
     func testInvoiceOrdinaryNumbersNotFlagged() {
