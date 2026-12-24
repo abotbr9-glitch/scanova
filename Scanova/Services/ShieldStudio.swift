@@ -342,6 +342,38 @@ struct PDFStructureInfo: Equatable {
 }
 
 enum PrivacyAudit {
+    /// Sensitive values that would still be VISIBLE in the saved
+    /// copy: suggestions the user has neither approved (burned on
+    /// export) nor ignored, and not already covered by a manual
+    /// mark. Used to warn before saving. A located value counts as
+    /// covered only when every located rect is (almost) fully
+    /// inside a manual region on the same page; an unlocated value
+    /// can never be proven covered, so it always warns.
+    static func unredacted(_ suggestions: [ShieldSuggestion],
+                           located: [String: [PDFService.LocatedRect]],
+                           regions: [ShieldRegion]) -> [ShieldSuggestion] {
+        suggestions.filter { s in
+            guard s.status == .pending else { return false }
+            let rects = located[s.finding.text] ?? []
+            guard s.located, !rects.isEmpty else { return true }
+            return !rects.allSatisfy { lr in
+                regions.contains { region in
+                    region.pageIndex == lr.pageIndex
+                        && coverage(of: lr.rect, by: region.rect) >= 0.9
+                }
+            }
+        }
+    }
+
+    /// Fraction of `target`'s area covered by `cover` (0...1).
+    static func coverage(of target: CGRect, by cover: CGRect) -> Double {
+        let area = target.width * target.height
+        guard area > 0 else { return 0 }
+        let inter = target.intersection(cover)
+        guard !inter.isNull else { return 0 }
+        return Double(inter.width * inter.height / area)
+    }
+
     /// Findings + structure -> understandable issues. Never claims
     /// completeness; the UI states detection can miss things.
     static func build(suggestions: [ShieldSuggestion],

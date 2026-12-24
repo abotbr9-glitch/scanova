@@ -63,6 +63,46 @@ final class ShieldStudioTests: XCTestCase {
         XCTAssertEqual(PrivacyAudit.build(suggestions: [ignored],
                                           locatedPages: [:], info: PDFStructureInfo()).count, 0)
     }
+    func testSaveWarningOnlyForVisibleUnredactedValues() {
+        func suggestion(_ text: String, located: Bool = true,
+                        status: SuggestionStatus = .pending) -> ShieldSuggestion {
+            var s = ShieldSuggestion(
+                finding: SensitiveFinding(kind: .phone, text: text,
+                                          range: NSRange(location: 0, length: text.count)),
+                located: located)
+            s.status = status
+            return s
+        }
+        let rect = PDFService.LocatedRect(
+            pageIndex: 0, rect: CGRect(x: 0.2, y: 0.3, width: 0.2, height: 0.03))
+        let located = ["0501234567": [rect], "0555000111": [rect]]
+        // Pending + uncovered -> warns.
+        XCTAssertEqual(PrivacyAudit.unredacted(
+            [suggestion("0501234567")], located: located, regions: []).count, 1)
+        // Approved (burned on export) and ignored -> no warning.
+        XCTAssertTrue(PrivacyAudit.unredacted(
+            [suggestion("0501234567", status: .approved)],
+            located: located, regions: []).isEmpty)
+        XCTAssertTrue(PrivacyAudit.unredacted(
+            [suggestion("0501234567", status: .ignored)],
+            located: located, regions: []).isEmpty)
+        // Manually covered on the same page -> no warning.
+        let cover = ShieldRegion(pageIndex: 0,
+                                 rect: CGRect(x: 0.19, y: 0.29, width: 0.22, height: 0.05))
+        XCTAssertTrue(PrivacyAudit.unredacted(
+            [suggestion("0501234567")], located: located, regions: [cover]).isEmpty)
+        // Partial cover, wrong page, or unlocated -> still warns.
+        let partial = ShieldRegion(pageIndex: 0,
+                                   rect: CGRect(x: 0.2, y: 0.3, width: 0.1, height: 0.03))
+        XCTAssertEqual(PrivacyAudit.unredacted(
+            [suggestion("0501234567")], located: located, regions: [partial]).count, 1)
+        let wrongPage = ShieldRegion(pageIndex: 1, rect: cover.rect)
+        XCTAssertEqual(PrivacyAudit.unredacted(
+            [suggestion("0501234567")], located: located, regions: [wrongPage]).count, 1)
+        XCTAssertEqual(PrivacyAudit.unredacted(
+            [suggestion("0555000111", located: false)],
+            located: located, regions: [cover]).count, 1)
+    }
     func testSessionRoundtripAndRestore() throws {
         let suite = "shield-studio-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

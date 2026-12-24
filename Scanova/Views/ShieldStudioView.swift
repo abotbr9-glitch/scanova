@@ -19,6 +19,7 @@ struct ShieldStudioView: View {
     @State private var message: String?
     @State private var audit: [PrivacyIssue] = []
     @State private var exportedURL: URL?
+    @State private var saveWarning: [ShieldSuggestion] = []
 
     var body: some View {
         // The canvas is OUTSIDE any ScrollView: a one-finger drag on
@@ -92,6 +93,19 @@ struct ShieldStudioView: View {
                set: { if !$0 { message = nil } })) {
             Button(l.s("حسناً", "OK")) { message = nil }
         }
+        .alert(l.s("⚠️ معلومات حساسة ظاهرة", "⚠️ Sensitive information still visible"),
+               isPresented: Binding(get: { !saveWarning.isEmpty },
+                                    set: { if !$0 { saveWarning = [] } })) {
+            Button(l.s("رجوع للتظليل", "Go back and redact"), role: .cancel) {
+                saveWarning = []
+            }
+            Button(l.s("حفظ رغم التحذير", "Save anyway"), role: .destructive) {
+                saveWarning = []
+                performExport()
+            }
+        } message: {
+            Text(saveWarningText)
+        }
         .onChange(of: studio.regions) { _, _ in saveSession() }
         .onChange(of: suggestions.map(\.status)) { _, _ in saveSession() }
     }
@@ -99,6 +113,46 @@ struct ShieldStudioView: View {
     private var canExport: Bool {
         !studio.regions.isEmpty
             || suggestions.contains { $0.status == .approved && $0.located }
+            // Also enabled when only unreviewed sensitive values
+            // exist, so tapping Save shows the warning instead of
+            // a dead disabled button.
+            || !unredactedSuggestions.isEmpty
+    }
+
+    private var unredactedSuggestions: [ShieldSuggestion] {
+        PrivacyAudit.unredacted(suggestions, located: located,
+                                regions: studio.regions)
+    }
+
+    private var saveWarningText: String {
+        let list = saveWarning.prefix(6).map { s -> String in
+            let page = located[s.finding.text]?.first?.pageIndex
+            let where_ = page.map {
+                l.s(" (صفحة \($0 + 1))", " (page \($0 + 1))")
+            } ?? ""
+            return "• \(s.finding.kind.title(l)): \(s.finding.text)\(where_)"
+        }.joined(separator: "\n")
+        let more = saveWarning.count > 6
+            ? l.s("\n…و\(saveWarning.count - 6) قيمة أخرى",
+                  "\n…and \(saveWarning.count - 6) more")
+            : ""
+        return l.s("""
+        توجد \(saveWarning.count) قيمة حساسة ظاهرة لم تُظلَّل بعد، وستظهر في النسخة المحفوظة:
+        \(list)\(more)
+
+        كيف تظلّلها؟
+        1. اضغط «اعتماد» بجانب الاقتراح أسفل، أو
+        2. اسحب بإصبع واحد فوق القيمة لرسم التظليل،
+        3. اضغط بنص التظليل ومرّره لأي مكان، واسحب زاويته أو حافته لتكبيره أو تصغيره حتى يغطي القيمة كاملة.
+        """, """
+        \(saveWarning.count) sensitive value(s) are still visible and not redacted yet; they will appear in the saved copy:
+        \(list)\(more)
+
+        How to redact them:
+        1. Tap "Approve" beside the suggestion below, or
+        2. Drag with one finger over the value to draw a mark,
+        3. Press the center of the mark and drag it anywhere; drag its corner or edge to resize it until it fully covers the value.
+        """)
     }
 
     // MARK: Toolbar / pages
@@ -350,13 +404,27 @@ struct ShieldStudioView: View {
     }
 
     private func export() {
-        guard let doc, let data = store.data(for: doc), !working else { return }
+        guard doc != nil, !working else { return }
         let approved = suggestions.filter { $0.status == .approved }
         if approved.contains(where: { !$0.located }) {
             message = l.s("اقتراح معتمد بلا موضع دقيق؛ حدده يدوياً أو تجاهله قبل الحفظ.",
                           "An approved suggestion has no precise location; mark it manually or ignore it before saving.")
             return
         }
+        // Warn before saving while sensitive values are still
+        // visible and uncovered; the user can go back and redact
+        // them manually or approve the suggestions first.
+        let visible = unredactedSuggestions
+        if !visible.isEmpty {
+            saveWarning = visible
+            return
+        }
+        performExport()
+    }
+
+    private func performExport() {
+        guard let doc, let data = store.data(for: doc), !working else { return }
+        let approved = suggestions.filter { $0.status == .approved }
         working = true
         Task {
             defer { working = false }
