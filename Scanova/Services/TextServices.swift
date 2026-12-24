@@ -263,8 +263,8 @@ enum SensitiveShield {
              #"[0-9٠-٩]{10,11}"#),
             (.passport, ["passport", "رقم الجواز", "الجواز", "جواز السفر"],
              #"[A-Za-z0-9]{6,12}"#),
-            (.license, ["driving licen[cs]e", "driver'?s licen[cs]e", "licen[cs]e number",
-                        "رخصة القيادة", "رقم الرخصة", "الرخصة"],
+            (.license, ["driving licen[cs]e", "driver'?s licen[cs]e", "licen[cs]e number", "licen[cs]e",
+                        "رخصة القيادة", "رقم الرخصة", "الرخصة", "رخصة"],
              token),
             (.ssn, ["social security", "ssn", "الضمان الاجتماعي"],
              #"[0-9]{3}[ \-][0-9]{2}[ \-][0-9]{4}|[0-9]{9}"#),
@@ -281,7 +281,7 @@ enum SensitiveShield {
             (.bankAccount, ["account number", "bank account", "account no", "account", "acct",
                             "رقم الحساب", "الحساب البنكي", "رقم حساب"],
              #"[0-9](?:[ \-]?[0-9]){5,24}"#),
-            (.card, ["card number", "credit card", "debit card", "رقم البطاقة", "البطاقة"],
+            (.card, ["card number", "credit card", "debit card", "card", "رقم البطاقة", "البطاقة", "بطاقة"],
              #"[0-9](?:[ \-]?[0-9]){12,18}"#),
             (.nationalAddress, ["national address", "short address", "العنوان الوطني", "العنوان المختصر"],
              #"[A-Za-z]{4}[0-9]{4}"#),
@@ -385,14 +385,21 @@ enum SensitiveShield {
             // Label and value must share one line ([ \t], never \n):
             // a covered value must not let the label capture the next
             // line's first token, and vice versa.
-            let patterns = [
+            // Value-before-label is an RTL extraction order, so it
+            // applies to Arabic labels only; with English labels it
+            // captures the word before the label ("BTC" in
+            // "BTC Wallet:", "User" in "Username:") as a false value.
+            let arabicLabels = labels.filter {
+                $0.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) } }
+            var patterns = [
                 "(?i)(?<![A-Za-z])(?:\(labelAlt))(?![A-Za-z])"
                     + #"[ \t]*(?:no\.?|number|#|رقم)?[ \t]*[:：\-]?[ \t]*("# + value + ")",
-                // RTL extraction order: value stored before its label
-                // (e.g. "15000 :الراتب", "998877 :الملف الطبي").
-                "(?i)(?<![A-Za-z0-9])(" + value + ")"
-                    + #"[ \t]*[:：\-]?[ \t]*(?:\(labelAlt))(?![A-Za-z])"#,
             ]
+            if !arabicLabels.isEmpty {
+                patterns.append(
+                    "(?i)(?<![A-Za-z0-9])(" + value + ")"
+                        + #"[ \t]*[:：\-]?[ \t]*(?:\(arabicLabels.joined(separator: "|")))(?![A-Za-z])"#)
+            }
             for pattern in patterns {
                 guard let re = try? NSRegularExpression(pattern: pattern) else { continue }
                 for m in re.matches(in: text, range: full) where m.numberOfRanges > 1 {
@@ -409,7 +416,12 @@ enum SensitiveShield {
         for line in text.components(separatedBy: "\n") {
             let lineNS = line as NSString
             for (kind, labels, value) in labeled {
-                for label in labels where !label.contains(where: { "\\[]()?+*".contains($0) }) {
+                // Arabic labels only: English labels are LTR, and
+                // value-before-label there captures the word before
+                // the label ("BTC" in "BTC Wallet:", "User" in
+                // "Username:" via "name") as a false value.
+                for label in labels where !label.contains(where: { "\\[]()?+*".contains($0) })
+                    && label.unicodeScalars.contains(where: { (0x0590...0x08FF).contains($0.value) }) {
                     let labelRange = lineNS.range(of: label, options: .caseInsensitive)
                     guard labelRange.location != NSNotFound, labelRange.location > 0
                     else { continue }
