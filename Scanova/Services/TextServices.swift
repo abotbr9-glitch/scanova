@@ -322,9 +322,11 @@ enum SensitiveShield {
             (.governmentId, ["رقم الإقامة الموحد"], token),
             (.cryptoWallet, ["digital wallet", "wallet address", "wallet id", "crypto wallet", "محفظة رقمية", "المحفظة الرقمية", "عنوان المحفظة", "رقم المحفظة"],
              #"[A-Za-z0-9:_\\-]{4,128}"#),
-            (.secret, ["bearer token", "access token", "refresh token", "private key", "private key material", "api token", "wallet seed", "recovery seed",
-                       "رمز الدخول السري", "المفتاح الخاص"],
+            (.secret, ["bearer token", "access token", "refresh token", "api token", "wallet seed", "recovery seed",
+                       "رمز الدخول السري"],
              #"\S{4,128}"#),
+            (.secret, ["private key", "private key material", "المفتاح الخاص"],
+             #"(?:-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{20,4096}?-----END [A-Z ]*PRIVATE KEY-----|\S{4,128})"#),
             (.secret, ["mnemonic", "seed phrase", "recovery phrase", "recovery words", "العبارة السرية", "عبارة الاسترداد"],
              #"(?:[^\x1F\r\n]+[ \t]+){2,23}[^\x1F\r\n]+"#),
             (.phone, ["phone", "mobile", "telephone", "telephone number", "landline", "land line", "fixed line", "home phone", "office phone", "cell", "whatsapp",
@@ -338,6 +340,9 @@ enum SensitiveShield {
     static func detect(in text: String) -> [SensitiveFinding] {
         let labeled = labeledPatterns
         let standalone: [(SensitiveKind, String)] = [
+            (.secret, #"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{20,4096}?-----END [A-Z ]*PRIVATE KEY-----"#),
+            (.secret, #"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,255}\b|\bgithub_pat_[A-Za-z0-9_]{20,255}\b"#),
+            (.secret, #"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"#),
             (.email, #"[\w.+-]+@[\w-]+\.[\w.]+"#),
             (.iban, #"\b[A-Z]{2}[0-9]{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b"#),
             (.cryptoWallet, #"\b0x[0-9a-fA-F]{40}\b|\bbc1[ac-hj-np-z02-9]{11,71}\b|\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b"#),
