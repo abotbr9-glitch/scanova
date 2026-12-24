@@ -245,7 +245,7 @@ enum SensitiveShield {
         let token = #"[A-Za-z0-9][A-Za-z0-9\-]{2,30}"#
         return [
             (.secret, ["password", "passcode", "pin code", "pin", "otp", "one[- ]time (?:code|password)",
-                       "api key", "secret key", "2fa secret", "secret", "المفتاح السري", "كلمة المرور", "كلمه المرور", "الرقم السري", "رمز التحقق", "رمز الدخول"],
+                       "api key", "api[_ -]?key", "secret key", "client secret", "2fa secret", "secret", "authorization[ \\t]*[:=]?[ \\t]*bearer", "bearer", "المفتاح السري", "مفتاح api", "كلمة المرور", "كلمه المرور", "الرقم السري", "رمز التحقق", "رمز الدخول", "رمز الوصول"],
              #"\S{4,64}"#),
             (.cvv, ["cvv", "cvc", "security code", "card verification", "رمز تحقق البطاقة"],
              #"[0-9٠-٩]{3,4}"#),
@@ -347,7 +347,29 @@ enum SensitiveShield {
         ]
     }()
 
-    static func detect(in text: String) -> [SensitiveFinding] {
+    /// Arabic-Indic (٠-٩) and Persian (۰-۹) digits become ASCII
+    /// one-for-one: every scalar keeps its UTF-16 position, so
+    /// ranges found on the normalized copy map exactly onto the
+    /// original text and only the value is ever covered.
+    static func normalizedDigitsPreservingPositions(_ text: String) -> String {
+        var out = ""
+        out.reserveCapacity(text.count)
+        for scalar in text.unicodeScalars {
+            if (0x0660...0x0669).contains(scalar.value) {
+                out += String(scalar.value - 0x0660)
+            } else if (0x06F0...0x06F9).contains(scalar.value) {
+                out += String(scalar.value - 0x06F0)
+            } else {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
+    }
+
+    static func detect(in originalText: String) -> [SensitiveFinding] {
+        // Match on the digit-normalized copy; report ranges and
+        // values from the original (positions are identical).
+        let text = normalizedDigitsPreservingPositions(originalText)
         let labeled = labeledPatterns
         let standalone: [(SensitiveKind, String)] = [
             (.email, #"[\w.+-]+@[\w-]+\.[\w.]+"#),
@@ -364,20 +386,40 @@ enum SensitiveShield {
             (.phone, #"\+\d{1,3}(?:[\s\-]?\d){6,14}\b"#),
             (.phone, #"(?:\([0-9]{3}\)\s?|\b[0-9]{3}[\-.])[0-9]{3}[\-.][0-9]{4}\b"#),
             (.phone, #"\b(?:00966|966|0)?5[0-9]{8}\b|\b05[0-9](?:[\s\-]?[0-9]){7}\b|\b01[1-7][\s\-]?[0-9]{3}[\s\-]?[0-9]{4}\b"#),
+            // Standalone credential shapes (written independently;
+            // concepts only, inspired by Presidio/Gitleaks/
+            // detect-secrets/TruffleHog recognizer families).
+            (.secret, #"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"#),
+            (.secret, #"\b(?:sk|pk|rk)[-_](?:live|test|proj)?[-_]?[A-Za-z0-9_-]{16,}\b"#),
+            (.secret, #"\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{40,}\b"#),
+            (.secret, #"\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b"#),
+            (.secret, #"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"#),
         ]
 
         var findings: [SensitiveFinding] = []
-        let ns = text as NSString
+        let ns = originalText as NSString
         let full = NSRange(location: 0, length: ns.length)
         func add(_ kind: SensitiveKind, _ range: NSRange, strict: Bool) {
             guard range.location != NSNotFound, range.length > 0 else { return }
             let value = ns.substring(with: range)
-                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
             guard !value.isEmpty, valid(kind, value, strict: strict) else { return }
             // Range of the trimmed value inside the match.
             let trimmed = (ns.substring(with: range) as NSString).range(of: value)
             let r = NSRange(location: range.location + trimmed.location, length: trimmed.length)
-            if findings.contains(where: { NSIntersectionRange($0.range, r).length > 0 }) { return }
+            // A containing match (e.g. a whole private-key block)
+            // replaces a partial capture inside it; any other
+            // overlap keeps the first finding.
+            if findings.contains(where: {
+                NSIntersectionRange($0.range, r).length > 0
+                    && !(r.location <= $0.range.location
+                         && r.location + r.length >= $0.range.location + $0.range.length
+                         && r.length > $0.range.length)
+            }) { return }
+            findings.removeAll {
+                r.location <= $0.range.location
+                    && r.location + r.length >= $0.range.location + $0.range.length
+            }
             findings.append(SensitiveFinding(kind: kind, text: value, range: r))
         }
         for (kind, labels, value) in labeled {
@@ -393,7 +435,7 @@ enum SensitiveShield {
                 $0.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) } }
             var patterns = [
                 "(?i)(?<![A-Za-z])(?:\(labelAlt))(?![A-Za-z])"
-                    + #"[ \t]*(?:no\.?|number|#|رقم)?[ \t]*[:：\-]?[ \t]*("# + value + ")",
+                    + #"[ \t]*(?:no\.?|number|#|رقم)?[ \t]*[:：=\-]?[ \t]*["']?("# + value + ")",
             ]
             if !arabicLabels.isEmpty {
                 patterns.append(
@@ -1089,7 +1131,7 @@ enum InvoiceExtractor {
             // so an empty/image-only page keeps its place.
             current = (index + 1, nil, [])
             for raw in chunk.components(separatedBy: .newlines) {
-                let line = raw.trimmingCharacters(in: .whitespaces)
+                let line = raw.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
                 if line.isEmpty { continue }
                 if let header = pageHeader(line) {
                     if let c = current, c.lines.isEmpty, c.title == nil {
@@ -1121,7 +1163,7 @@ enum InvoiceExtractor {
             var title: String?
             if m.numberOfRanges > 2, m.range(at: 2).location != NSNotFound {
                 title = (line as NSString).substring(with: m.range(at: 2))
-                    .trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
             }
             return (n, title)
         }
@@ -1135,9 +1177,9 @@ enum InvoiceExtractor {
         let ns = line as NSString
         // Label : value  (first colon; value may itself contain colons)
         if let colon = line.firstIndex(where: { $0 == ":" || $0 == "：" }) {
-            let label = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+            let label = String(line[..<colon]).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
             let value = String(line[line.index(after: colon)...])
-                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
             if !label.isEmpty, !value.isEmpty, label.count <= 60 {
                 if let key = canonicalKey(forLabel: label) {
                     return InvoiceField(key: key, label: label, value: value)
@@ -1158,8 +1200,8 @@ enum InvoiceExtractor {
         // Label - value, only for recognised labels (avoids splitting items).
         for sep in [" - ", " – ", " — "] {
             guard let r = line.range(of: sep) else { continue }
-            let label = String(line[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
-            let value = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+            let label = String(line[..<r.lowerBound]).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
+            let value = String(line[r.upperBound...]).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
             if let key = canonicalKey(forLabel: label), !value.isEmpty {
                 return InvoiceField(key: key, label: label, value: value)
             }
@@ -1185,7 +1227,7 @@ enum InvoiceExtractor {
         let text = westernDigits(line)
         // Table row separated by | or tabs / wide gaps.
         let cells = text.components(separatedBy: CharacterSet(charactersIn: "|\t"))
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            .map { $0.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`"))) }.filter { !$0.isEmpty }
         if cells.count >= 2, let last = cells.last,
            amount(in: last) != nil, last.range(of: money, options: .regularExpression) != nil {
             let numbers = cells.dropFirst().filter { amount(in: $0) != nil }
@@ -1202,7 +1244,7 @@ enum InvoiceExtractor {
             func group(_ i: Int) -> String? {
                 guard m.range(at: i).location != NSNotFound else { return nil }
                 let s = (text as NSString).substring(with: m.range(at: i))
-                    .trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
                 return s.isEmpty ? nil : s
             }
             if let name = group(1), name.range(of: #"[A-Za-z\u0600-\u06FF]"#, options: .regularExpression) != nil {
@@ -1217,7 +1259,7 @@ enum InvoiceExtractor {
            let m = re.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)),
            m.numberOfRanges > 2 {
             let name = (text as NSString).substring(with: m.range(at: 1))
-                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
             let amt = (text as NSString).substring(with: m.range(at: 2))
             if name.range(of: #"[A-Za-z\u0600-\u06FF]"#, options: .regularExpression) != nil,
                canonicalKey(forLabel: name) == nil {

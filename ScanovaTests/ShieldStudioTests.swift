@@ -334,3 +334,97 @@ final class ShieldHardTestTests: XCTestCase {
         XCTAssertEqual(s.regions.count, 1)
     }
 }
+
+// MARK: - Detection engine: ar/en/mixed, numerals, credentials
+final class DetectionEngineTests: XCTestCase {
+    private func values(_ text: String) -> [String] {
+        SensitiveShield.detect(in: text).map(\.text)
+    }
+    func testMandatoryExamplesValueOnly() {
+        let cases: [(String, String, String)] = [
+            ("Password: Sultan123!", "Sultan123!", "Password"),
+            ("كلمة المرور: Sultan123!", "Sultan123!", "كلمة المرور"),
+            ("API Key: sk-123456789abcdef", "sk-123456789abcdef", "API Key"),
+            ("رقم الهوية: ١٠٢٣٤٥٦٧٨٩", "١٠٢٣٤٥٦٧٨٩", "رقم الهوية"),
+            ("Email: test@example.com", "test@example.com", "Email"),
+        ]
+        for (input, value, label) in cases {
+            let found = SensitiveShield.detect(in: input)
+            XCTAssertTrue(found.contains { $0.text == value }, "\(input) -> \(found.map(\.text))")
+            XCTAssertFalse(found.contains { $0.text.contains(label) }, "label covered: \(input)")
+            for f in found {
+                XCTAssertEqual((input as NSString).substring(with: f.range), f.text)
+            }
+        }
+    }
+    func testPersianAndArabicIndicNumeralsPositionPreserving() {
+        // Persian digits ID + phone, Arabic-Indic account
+        let input = "رقم الهوية: ۱۰۲۳۴۵۶۷۸۹\nرقم الحساب: ٦٠٨٠١٠١٦٧٥١٩\nPhone: ۰۵۵۱۲۳۴۵۶۷"
+        let found = values(input)
+        XCTAssertTrue(found.contains("۱۰۲۳۴۵۶۷۸۹"), "\(found)")
+        XCTAssertTrue(found.contains("٦٠٨٠١٠١٦٧٥١٩"), "\(found)")
+        let n = SensitiveShield.normalizedDigitsPreservingPositions(input)
+        XCTAssertEqual((n as NSString).length, (input as NSString).length)
+        XCTAssertTrue(n.contains("1023456789"))
+    }
+    func testStandaloneCredentials() {
+        let input = """
+        token sk-live-1234567890abcdefXYZ end
+        ghp_1234567890abcdefghijklmnopqrstuvwxyz12
+        AKIAIOSFODNN7EXAMPLE
+        eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart123
+        Authorization: Bearer abcdef1234567890.token
+        api_key = "quotedsecret123"
+        -----BEGIN RSA PRIVATE KEY-----
+        MIIBVAIBADANBgkqhkiG9w0BAQEFAASCAT4=
+        -----END RSA PRIVATE KEY-----
+        """
+        let found = values(input)
+        for v in ["sk-live-1234567890abcdefXYZ",
+                  "ghp_1234567890abcdefghijklmnopqrstuvwxyz12",
+                  "AKIAIOSFODNN7EXAMPLE",
+                  "abcdef1234567890.token", "quotedsecret123"] {
+            XCTAssertTrue(found.contains(v), "missing \(v) in \(found)")
+        }
+        XCTAssertTrue(found.contains { $0.contains("BEGIN RSA PRIVATE KEY") && $0.contains("END RSA PRIVATE KEY") })
+    }
+    func testMixedMultipleAndOrdinaryText() {
+        let input = "تواصل ahmed@example.com أو 0551234567 وكلمة المرور: Sultan123! والمبلغ 500 ريال وعدد 3"
+        let found = values(input)
+        XCTAssertTrue(found.contains("ahmed@example.com"))
+        XCTAssertTrue(found.contains("Sultan123!"))
+        XCTAssertFalse(found.contains("500"))
+        XCTAssertTrue(SensitiveShield.detect(in: "اجتماع غدا الساعة 3 لمناقشة التصميم الجديد").isEmpty)
+        XCTAssertTrue(SensitiveShield.detect(in: "Invoice No: INV-2026-001 Total: 199.99 SAR Quantity: 3").isEmpty)
+    }
+    /// Documented dataset: expected values per sample; ordinary
+    /// samples expect none. Precision/recall measured, not claimed.
+    func testPrecisionRecallOnDocumentedDataset() {
+        let dataset: [(String, [String])] = [
+            ("Password: Sultan123!", ["Sultan123!"]),
+            ("كلمة المرور: Sultan123!", ["Sultan123!"]),
+            ("API Key: sk-123456789abcdef", ["sk-123456789abcdef"]),
+            ("رقم الهوية: ١٠٢٣٤٥٦٧٨٩", ["١٠٢٣٤٥٦٧٨٩"]),
+            ("رقم الهوية: ۱۰۲۳۴۵۶۷۸۹", ["۱۰۲۳۴۵۶۷۸۹"]),
+            ("Email: test@example.com", ["test@example.com"]),
+            ("IBAN: SA0380000000608010167519", ["SA0380000000608010167519"]),
+            ("رقم الحساب: 608010167519", ["608010167519"]),
+            ("Call +966551234567 or mail a@b.com", ["+966551234567", "a@b.com"]),
+            ("Card: 4111 1111 1111 1111 CVV: 123", ["4111 1111 1111 1111", "123"]),
+            ("اجتماع الفريق غدا لمناقشة الخطة", []),
+            ("Invoice Total: 199.99 SAR Quantity: 3 Date: 23/12/2026", []),
+            ("The quick brown fox jumps over 13 lazy dogs", []),
+        ]
+        var tp = 0, fp = 0, fn = 0
+        for (input, expected) in dataset {
+            let found = values(input)
+            for e in expected { if found.contains(e) { tp += 1 } else { fn += 1 } }
+            for f in found where !expected.contains(f) { fp += 1 }
+        }
+        let precision = Double(tp) / Double(max(1, tp + fp))
+        let recall = Double(tp) / Double(max(1, tp + fn))
+        print("DETECTION DATASET tp=\(tp) fp=\(fp) fn=\(fn) precision=\(precision) recall=\(recall)")
+        XCTAssertGreaterThanOrEqual(recall, 0.9)
+        XCTAssertGreaterThanOrEqual(precision, 0.8)
+    }
+}
