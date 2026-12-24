@@ -194,12 +194,23 @@ final class InvoiceExtractorTests: XCTestCase {
     }
 
     /// Exact text of the user's 5-page test PDF (invoice on page 3):
-    /// every field must come out complete and correct.
+    /// every page appears with all its fields, and the invoice summary
+    /// comes ONLY from page 3 — page 1's phone must not leak into it.
     func testExtractsInvoiceFromMultiPageDocument() {
         let text = """
         Page 1 - Personal File
         Name: Sultan Test
         Saudi ID: 1234567890
+        Passport: X1234567
+        Email: sultan.test@example.com
+        Phone: 0555950744
+        Address: Riyadh, King Fahd Road
+        Page 2 - Bank
+        Bank: Test Bank
+        IBAN: SA0380000000608010167519
+        Account: 608010167519
+        Card: 4111 1111 1111 1111
+        Email: finance@example.com
         Page 3 - Invoice
         Invoice No: INV-2026-999
         Store: Big Store
@@ -207,14 +218,139 @@ final class InvoiceExtractorTests: XCTestCase {
         Total: 1499.00 SAR
         Tax: 195.52 SAR
         Phone: 0501234567
+        Page 4 - Contract
+        Contract No: C-2026-55
+        Second party ID: 1987654321
+        Email: partner@example.com
+        Phone: +966501234567
+        IBAN: SA4420000001234567891234
+        Signature: ____________________
+        Page 5 - Medical / Other
+        File No: MED-7788
+        Patient ID: 1122334455
+        Email: clinic@example.com
+        Phone: 0555000111
+        Notes: sensitive test data only
         """
         let data = InvoiceExtractor.extract(from: text)
+        // Summary scoped to the invoice page only.
         XCTAssertEqual(data.storeName, "Big Store")
         XCTAssertEqual(data.invoiceNumber, "INV-2026-999")
         XCTAssertEqual(data.dateText, "23/12/2026")
         XCTAssertEqual(data.total ?? -1, 1499.00, accuracy: 0.001)
         XCTAssertEqual(data.tax ?? -1, 195.52, accuracy: 0.001)
         XCTAssertEqual(data.phone, "0501234567")
+        XCTAssertEqual(data.invoicePages, [3])
+        // Everything in the file, organised by page.
+        XCTAssertEqual(data.sections.count, 5)
+        XCTAssertEqual(data.sections.map(\.pageNumber), [1, 2, 3, 4, 5])
+        XCTAssertEqual(data.sections[0].title, "Personal File")
+        XCTAssertEqual(data.sections[0].fields.count, 6)
+        XCTAssertTrue(data.sections[0].fields.contains {
+            $0.key == "phone" && $0.value == "0555950744" })
+        XCTAssertTrue(data.sections[1].fields.contains {
+            $0.key == "iban" && $0.value == "SA0380000000608010167519" })
+        XCTAssertTrue(data.sections[1].fields.contains {
+            $0.label == "Card" && $0.value == "4111 1111 1111 1111" })
+        XCTAssertEqual(data.sections[2].fields.count, 6)
+        XCTAssertTrue(data.sections[3].fields.contains {
+            $0.key == "contractNumber" && $0.value == "C-2026-55" })
+        XCTAssertTrue(data.sections[4].fields.contains {
+            $0.key == "patientId" && $0.value == "1122334455" })
+        XCTAssertTrue(data.sections[4].fields.contains {
+            $0.key == "notes" && $0.value == "sensitive test data only" })
+        // No field from another page in the invoice summary.
+        XCTAssertFalse(data.summary.contains { $0.value == "0555950744" })
+        XCTAssertFalse(data.summary.contains { $0.key == "iban" })
+    }
+
+    /// Full Arabic company invoice: seller, VAT, CR, client, items with
+    /// quantity/unit price, subtotal, discount, tax, total, payment, IBAN.
+    func testExtractsFullArabicCompanyInvoice() {
+        let text = """
+        فاتورة ضريبية
+        الشركة: شركة النور للتجارة
+        الرقم الضريبي: 300123456700003
+        السجل التجاري: 1010123456
+        العميل: سلطان الشراري
+        رقم الفاتورة: INV-88
+        التاريخ: 24/12/2026
+        لابتوب x2 @ 2000.00 = 4000.00
+        شاشة | 3 | 500.00 | 1500.00
+        المجموع الفرعي: 5500.00
+        الخصم: 500.00
+        الضريبة: 750.00
+        الإجمالي: 5750.00 ريال
+        طريقة الدفع: تحويل بنكي
+        البنك: مصرف الراجحي
+        الآيبان: SA4420000001234567891234
+        الجوال: 0555123456
+        """
+        let data = InvoiceExtractor.extract(from: text)
+        let byKey = Dictionary(uniqueKeysWithValues: data.summary.compactMap {
+            f in f.key.map { ($0, f.value) } })
+        XCTAssertEqual(byKey["seller"], "شركة النور للتجارة")
+        XCTAssertEqual(byKey["vatNumber"], "300123456700003")
+        XCTAssertEqual(byKey["crNumber"], "1010123456")
+        XCTAssertEqual(byKey["client"], "سلطان الشراري")
+        XCTAssertEqual(byKey["invoiceNumber"], "INV-88")
+        XCTAssertEqual(byKey["subtotal"], "5500.00")
+        XCTAssertEqual(byKey["discount"], "500.00")
+        XCTAssertEqual(byKey["paymentMethod"], "تحويل بنكي")
+        XCTAssertEqual(byKey["bank"], "مصرف الراجحي")
+        XCTAssertEqual(byKey["iban"], "SA4420000001234567891234")
+        XCTAssertEqual(data.total ?? -1, 5750.00, accuracy: 0.001)
+        XCTAssertEqual(data.tax ?? -1, 750.00, accuracy: 0.001)
+        XCTAssertEqual(data.phone, "0555123456")
+        XCTAssertEqual(data.itemRows.count, 2)
+        XCTAssertEqual(data.itemRows.first?.name, "لابتوب")
+        XCTAssertEqual(data.itemRows.first?.quantity, "2")
+        XCTAssertEqual(data.itemRows.first?.unitPrice, "2000.00")
+        XCTAssertEqual(data.itemRows.first?.amount, "4000.00")
+        XCTAssertEqual(data.itemRows.last?.name, "شاشة")
+        XCTAssertEqual(data.itemRows.last?.quantity, "3")
+        XCTAssertEqual(data.itemRows.last?.amount, "1500.00")
+    }
+
+    /// English company invoice with page-break separated pages and
+    /// unknown label:value lines kept verbatim.
+    func testExtractsEnglishCompanyInvoiceWithPageBreaks() {
+        let text = "Cover\nReference: REF-1\u{000C}" + """
+        TAX INVOICE
+        Seller: Nexus Trading Co
+        VAT Number: 300987654300003
+        CR Number: 1010654321
+        Client: Acme Ltd
+        Invoice Number: INV-2026-8841
+        Date: 24/12/2026
+        Due Date: 31/12/2026
+        Laptops x10 @ 4500.00 = 45000.00
+        Servers: 38000.00
+        Subtotal: 83000.00
+        VAT: 12450.00
+        Grand Total: 95450.00 SAR
+        Currency: SAR
+        Payment Method: Bank Transfer
+        IBAN: SA4420000001234567891234
+        SWIFT: RJHISARI
+        """
+        let data = InvoiceExtractor.extract(from: text)
+        XCTAssertEqual(data.sections.count, 2)
+        XCTAssertEqual(data.invoicePages, [2])
+        XCTAssertEqual(data.storeName, "Nexus Trading Co")
+        XCTAssertEqual(data.invoiceNumber, "INV-2026-8841")
+        XCTAssertEqual(data.total ?? -1, 95450.00, accuracy: 0.001)
+        XCTAssertEqual(data.tax ?? -1, 12450.00, accuracy: 0.001)
+        XCTAssertTrue(data.summary.contains { $0.key == "dueDate" && $0.value == "31/12/2026" })
+        XCTAssertTrue(data.summary.contains { $0.key == "currency" && $0.value == "SAR" })
+        // Unknown labels kept with their own name on their page.
+        XCTAssertTrue(data.sections[1].fields.contains {
+            $0.label == "SWIFT" && $0.value == "RJHISARI" })
+        XCTAssertTrue(data.sections[0].fields.contains {
+            $0.label == "Reference" && $0.value == "REF-1" })
+        XCTAssertEqual(data.itemRows.count, 2)
+        XCTAssertEqual(data.itemRows.first?.quantity, "10")
+        XCTAssertEqual(data.itemRows.last?.name, "Servers")
     }
 
     func testAnnotationRectsLandOnTap() {
