@@ -34,7 +34,7 @@ struct PageEditorView: View {
                         .shadow(radius: 6)
                     Button(showOriginal ? l.s("بعد", "After") : l.s("قبل", "Before")) {
                         showOriginal.toggle()
-                    }.buttonStyle(.borderedProminent).tint(Theme.navy).padding(8)
+                    }.buttonStyle(.borderedProminent).tint(Theme.navyFixed).padding(8)
                 }.frame(maxHeight: 380)
             }
             pageStrip

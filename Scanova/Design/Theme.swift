@@ -1,7 +1,15 @@
 import SwiftUI
 
 enum Theme {
-    static let navy = Color(red: 0.04, green: 0.10, blue: 0.24)
+    /// Brand navy for icons/text/tints: deep navy in light mode, light blue in
+    /// dark mode so it stays visible on dark cards/backgrounds.
+    static let navy = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.55, green: 0.75, blue: 1.00, alpha: 1)
+            : UIColor(red: 0.04, green: 0.10, blue: 0.24, alpha: 1)
+    })
+    /// Fixed navy for filled backgrounds that carry white text (both modes).
+    static let navyFixed = Color(red: 0.04, green: 0.10, blue: 0.24)
     static let navyDark = Color(red: 0.02, green: 0.04, blue: 0.10)
     static let sky = Color(red: 0.25, green: 0.60, blue: 0.95)
     static let success = Color(red: 0.16, green: 0.62, blue: 0.38)
@@ -9,7 +17,7 @@ enum Theme {
     static let danger = Color(red: 0.85, green: 0.25, blue: 0.25)
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let background = Color(uiColor: .systemGroupedBackground)
-    static let gradient = LinearGradient(colors: [navy, Color(red: 0.08, green: 0.25, blue: 0.55)],
+    static let gradient = LinearGradient(colors: [navyFixed, Color(red: 0.08, green: 0.25, blue: 0.55)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 

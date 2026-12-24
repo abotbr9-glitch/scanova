@@ -196,7 +196,7 @@ struct OCRView: View {
                     Spacer()
                     Button(l.s("حفظ النص", "Save Text")) {
                         store.update(documentID) { $0.ocrText = text }; dismiss()
-                    }.buttonStyle(.borderedProminent).tint(Theme.navy)
+                    }.buttonStyle(.borderedProminent).tint(Theme.navyFixed)
                 }
             }.padding(16)
             .navigationTitle(l.s("النص المستخرج", "Extracted Text"))

@@ -206,7 +206,7 @@ struct SignaturePadView: View {
                     Spacer()
                     Button(l.s("حفظ التوقيع", "Save Signature")) {
                         if let image = render() { onSave(image); dismiss() }
-                    }.buttonStyle(.borderedProminent).tint(Theme.navy)
+                    }.buttonStyle(.borderedProminent).tint(Theme.navyFixed)
                         .disabled(lines.isEmpty)
                 }
                 Text(l.s("التوقيع المرسوم داخل PDF ليس توقيعاً رقمياً موثقاً قانونياً.",

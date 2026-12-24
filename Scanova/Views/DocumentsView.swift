@@ -176,7 +176,7 @@ struct DocumentsView: View {
         Button(action: action) {
             Text(title).font(.subheadline.bold())
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(active ? Theme.navy : Theme.card)
+                .background(active ? Theme.navyFixed : Theme.card)
                 .foregroundStyle(active ? .white : .primary)
                 .clipShape(Capsule())
         }
