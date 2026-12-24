@@ -170,7 +170,7 @@ final class SensitiveShieldTests: XCTestCase {
         تاريخ انتهاء: ١٢/٢٨
         """
         for kind: SensitiveKind in [.bankAccount, .routing, .taxNumber, .phone, .cardExpiry] {
-            XCTAssertTrue(hasKind(kind, in: input), "missing Arabic-digit value for \\(kind)")
+            XCTAssertTrue(hasKind(kind, in: input), "missing Arabic-digit value for \(kind)")
         }
     }
 
@@ -196,10 +196,10 @@ final class SensitiveShieldTests: XCTestCase {
     }
 
     func testResidentialAddressIsCapturedFromItsOwnTableCell() {
-        let row = "Residential Address:\\u{1F}123 Main Street, Riyadh"
+        let row = "Residential Address:\u{1F}123 Main Street, Riyadh"
         let finding = SensitiveShield.detect(in: row).first { $0.kind == .residentialAddress }
         XCTAssertEqual(finding?.text, "123 Main Street, Riyadh")
-        let arabicRow = "123 Main Street, Riyadh\\u{1F}عنوان السكن"
+        let arabicRow = "123 Main Street, Riyadh\u{1F}عنوان السكن"
         let arabicFinding = SensitiveShield.detect(in: arabicRow).first { $0.kind == .residentialAddress }
         XCTAssertEqual(arabicFinding?.text, "123 Main Street, Riyadh")
     }
