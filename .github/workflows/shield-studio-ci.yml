@@ -2,7 +2,7 @@ name: Shield Studio Compile + Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/shield-studio]
   pull_request:
   workflow_dispatch:
 
