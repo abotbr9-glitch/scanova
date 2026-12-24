@@ -478,6 +478,7 @@ private struct ShieldCanvasScrollView: UIViewRepresentable {
         }
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
             (scrollView as? CenteringScrollView)?.centerContent()
+            content?.setNeedsDisplay()
         }
 
         func fitIfNeeded() {
@@ -542,35 +543,39 @@ private final class ShieldCanvasContentView: UIView {
         c.image.draw(in: bounds)
         ctx.setFillColor(UIColor.black.withAlphaComponent(0.88).cgColor)
         for r in c.approvedRects { ctx.fill(denorm(r)) }
+        // Counter-scale against zoom: border and corner dots keep a
+        // constant small screen size however far the page is zoomed,
+        // so they never become bubbles covering the value.
+        let zoom = max(superview?.transform.a ?? 1, 0.5)
         for region in c.regions {
             let r = denorm(region.rect)
-            ctx.setFillColor(region.color.uiColor.withAlphaComponent(0.92).cgColor)
+            // Semi-transparent: the value underneath stays visible
+            // while positioning; export still burns it opaque.
+            ctx.setFillColor(region.color.uiColor.withAlphaComponent(0.45).cgColor)
             ctx.fill(r)
             if c.selected.contains(region.id) {
                 ctx.setStrokeColor(UIColor.systemBlue.cgColor)
-                ctx.setLineWidth(2 / max(window?.screen.scale ?? 2, 1) * 2)
-                ctx.stroke(r.insetBy(dx: 1, dy: 1))
+                ctx.setLineWidth(1.5 / zoom)
+                ctx.stroke(r)
                 if c.selected.count == 1 {
+                    let d = 7 / zoom
                     for corner in ShieldCorner.allCases {
                         let p = corner.point(in: region.rect)
                         let center = CGPoint(x: p.x * bounds.width, y: p.y * bounds.height)
-                        let handle = CGRect(x: center.x - 7, y: center.y - 7,
-                                            width: 14, height: 14)
-                        ctx.setFillColor(UIColor.white.cgColor)
-                        ctx.fillEllipse(in: handle)
-                        ctx.setStrokeColor(UIColor.systemBlue.cgColor)
-                        ctx.setLineWidth(2)
-                        ctx.strokeEllipse(in: handle)
+                        let dot = CGRect(x: center.x - d / 2, y: center.y - d / 2,
+                                         width: d, height: d)
+                        ctx.setFillColor(UIColor.systemBlue.cgColor)
+                        ctx.fillEllipse(in: dot)
                     }
                 }
             }
         }
         if let dragRect {
             let r = denorm(dragRect)
-            ctx.setFillColor(UIColor.black.withAlphaComponent(0.6).cgColor)
+            ctx.setFillColor(UIColor.black.withAlphaComponent(0.35).cgColor)
             ctx.fill(r)
             ctx.setStrokeColor(UIColor.systemBlue.cgColor)
-            ctx.setLineWidth(2)
+            ctx.setLineWidth(1.5 / zoom)
             ctx.stroke(r)
         }
     }
@@ -594,7 +599,9 @@ private final class ShieldCanvasContentView: UIView {
                 let hp = corner.point(in: region.rect)
                 let view = CGPoint(x: hp.x * bounds.width, y: hp.y * bounds.height)
                 let d = hypot(p.x - view.x, p.y - view.y)
-                if d <= 34 / max(zoom, 0.5), best == nil || d < best!.1 {
+                // Small grab zone around the dot only: touching the
+                // inside of the redaction always moves it, anywhere.
+                if d <= 16 / max(zoom, 0.5), best == nil || d < best!.1 {
                     best = (corner, d)
                 }
             }
