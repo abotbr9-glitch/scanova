@@ -372,7 +372,7 @@ enum SensitiveShield {
                 let prefix = ns.substring(with: NSRange(
                     location: prefixStart, length: range.location - prefixStart))
                 if prefix.range(
-                    of: #"(?i)(?:cr\\s*(?:number|no\\.?)?|commercial\\s+registr(?:y|ation)|السجل التجاري|رقم السجل)\\s*[:：#-]?\\s*$"#,
+                    of: #"(?i)(?:cr\s*(?:number|no\.?)?|commercial\s+registr(?:y|ation)|السجل التجاري|رقم السجل)\s*[:：#-]?\s*$"#,
                     options: .regularExpression) != nil { return }
             }
             let value = ns.substring(with: range)
