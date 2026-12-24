@@ -27,7 +27,7 @@ struct ShieldStudioView: View {
         // moved and no mark appeared). Only the section below the
         // canvas scrolls. Two-finger pan/zoom stays inside the
         // canvas UIScrollView (pan minimumNumberOfTouches = 2).
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             Button { pickDoc = true } label: {
                 Label(doc?.title ?? l.s("اختر مستنداً للحماية", "Choose a document to protect"),
                       systemImage: "shield.lefthalf.filled")
@@ -45,7 +45,7 @@ struct ShieldStudioView: View {
                 toolbar
                 Text(l.s("اسحب بإصبع واحد للتظليل. قرّب بإصبعين للتكبير ومرّر بإصبعين للتحريك. واسحب زاوية أو حافة التظليل لتكبيره أو تصغيره بالعرض والارتفاع.",
                          "Drag with one finger to mark. Pinch with two fingers to zoom and drag with two fingers to move. Drag a corner or edge of a mark to resize its width and height."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 preview
                 pageBar
             }
@@ -79,8 +79,9 @@ struct ShieldStudioView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 2)
         .navigationTitle(l.s("استوديو الحماية الذكي", "Smart Shield Studio"))
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $pickDoc) {
             DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { picked in
                 doc = picked; exportedURL = nil
@@ -182,7 +183,7 @@ struct ShieldStudioView: View {
             onResizeChanged: { id, corner, pt in
                 studio.resizeLive(id, corner: corner, to: pt)
             })
-        .frame(height: 420)
+        .frame(height: 330)
         .background(Color.secondary.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.3)))
@@ -553,12 +554,12 @@ private final class ShieldCanvasContentView: UIView {
                     for corner in ShieldCorner.allCases {
                         let p = corner.point(in: region.rect)
                         let center = CGPoint(x: p.x * bounds.width, y: p.y * bounds.height)
-                        let handle = CGRect(x: center.x - 11, y: center.y - 11,
-                                            width: 22, height: 22)
+                        let handle = CGRect(x: center.x - 7, y: center.y - 7,
+                                            width: 14, height: 14)
                         ctx.setFillColor(UIColor.white.cgColor)
                         ctx.fillEllipse(in: handle)
                         ctx.setStrokeColor(UIColor.systemBlue.cgColor)
-                        ctx.setLineWidth(3)
+                        ctx.setLineWidth(2)
                         ctx.strokeEllipse(in: handle)
                     }
                 }

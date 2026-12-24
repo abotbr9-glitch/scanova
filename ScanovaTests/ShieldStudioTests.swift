@@ -399,6 +399,32 @@ final class DetectionEngineTests: XCTestCase {
     }
     /// Documented dataset: expected values per sample; ordinary
     /// samples expect none. Precision/recall measured, not claimed.
+    func testPresidioLabelsAndSaudiChecksum() {
+        let cases: [(String, String)] = [
+            ("Authentication Code: 739201", "739201"),
+            ("رمز التأكيد: 482910", "482910"),
+            ("رمز المصادقة: Ab12Cd", "Ab12Cd"),
+            ("Database Password: DbPass9!", "DbPass9!"),
+            ("كلمة مرور قاعدة البيانات: DbPass9!", "DbPass9!"),
+            ("Connection String: Server=db;User=sa", "Server=db;User=sa"),
+            ("Credit Card Number: 4111 1111 1111 1111", "4111 1111 1111 1111"),
+            ("رقم بطاقة الائتمان: 4111111111111111", "4111111111111111"),
+            ("Passport Number: X1234567", "X1234567"),
+            ("Mobile Number: 0551234567", "0551234567"),
+            ("Email Address: a@b.com", "a@b.com"),
+        ]
+        for (input, value) in cases {
+            XCTAssertTrue(values(input).contains(value), "\(input) -> \(values(input))")
+        }
+        XCTAssertTrue(SensitiveShield.saudiIDChecksumValid("1087654321"))
+        XCTAssertTrue(SensitiveShield.saudiIDChecksumValid("١٠٨٧٦٥٤٣٢١"))
+        XCTAssertFalse(SensitiveShield.saudiIDChecksumValid("1234567890"))
+        // Unlabelled valid ID detected; unlabelled invalid run ignored;
+        // labelled invalid-checksum value still flagged (OCR safety).
+        XCTAssertTrue(values("id 1087654321 end").contains("1087654321"))
+        XCTAssertFalse(values("order 1234567890 end").contains("1234567890"))
+        XCTAssertTrue(values("رقم الهوية: 1234567890").contains("1234567890"))
+    }
     func testPrecisionRecallOnDocumentedDataset() {
         let dataset: [(String, [String])] = [
             ("Password: Sultan123!", ["Sultan123!"]),

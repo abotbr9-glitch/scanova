@@ -256,12 +256,12 @@ enum SensitiveShield {
              #"(?:[0-9]{1,4}[\/\-.][0-9]{1,2}[\/\-.][0-9]{1,4}|[0-9]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9]{4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9]{1,2},?\s+[0-9]{4})"#),
             (.bloodType, ["blood type", "blood group", "فصيلة الدم", "فصيله الدم"],
              #"(?:AB|A|B|O)\s?[+-]"#),
-            (.iqama, ["iqama", "residence permit", "رقم الإقامة", "رقم الاقامة", "الإقامة", "الاقامة"],
+            (.iqama, ["iqama", "residency number", "residence permit", "رقم الإقامة", "رقم الاقامة", "الإقامة", "الاقامة"],
              #"[0-9٠-٩]{10,11}"#),
             (.idNumber, ["national id", "saudi id", "identity number", "id number", "civil id",
                          "رقم الهوية", "رقم الهويه", "الهوية الوطنية", "الهوية", "الهويه"],
              #"[0-9٠-٩]{10,11}"#),
-            (.passport, ["passport", "رقم الجواز", "الجواز", "جواز السفر"],
+            (.passport, ["passport number", "passport", "رقم الجواز", "الجواز", "جواز السفر"],
              #"[A-Za-z0-9]{6,12}"#),
             (.license, ["driving licen[cs]e", "driver'?s licen[cs]e", "licen[cs]e number", "licen[cs]e",
                         "رخصة القيادة", "رقم الرخصة", "الرخصة", "رخصة"],
@@ -281,7 +281,7 @@ enum SensitiveShield {
             (.bankAccount, ["account number", "bank account", "account no", "account", "acct",
                             "رقم الحساب", "الحساب البنكي", "رقم حساب"],
              #"[0-9](?:[ \-]?[0-9]){5,24}"#),
-            (.card, ["card number", "credit card", "debit card", "card", "رقم البطاقة", "البطاقة", "بطاقة"],
+            (.card, ["credit card number", "card number", "credit card", "debit card", "card", "رقم بطاقة الائتمان", "رقم البطاقة", "البطاقة", "بطاقة"],
              #"[0-9](?:[ \-]?[0-9]){12,18}"#),
             (.nationalAddress, ["national address", "short address", "العنوان الوطني", "العنوان المختصر"],
              #"[A-Za-z]{4}[0-9]{4}"#),
@@ -339,10 +339,10 @@ enum SensitiveShield {
              #"[0-9٠-٩]{4,6}"#),
             (.address, ["home address", "address", "العنوان"],
              #"(?:[^\n,;]{3,50}(?:,[^\n,;]{2,40})?)"#),
-            (.phone, ["phone", "mobile", "telephone", "cell", "whatsapp",
+            (.phone, ["phone number", "mobile number", "phone", "mobile", "telephone", "cell", "whatsapp",
                       "رقم الجوال", "الجوال", "الهاتف", "رقم الهاتف"],
              #"\+?[0-9][0-9\s\-()]{6,}[0-9]"#),
-            (.email, ["email", "e-mail", "البريد الإلكتروني", "البريد الالكتروني", "الإيميل", "الايميل"],
+            (.email, ["email address", "email", "e-mail", "البريد الإلكتروني", "البريد الالكتروني", "الإيميل", "الايميل"],
              #"[\w.+-]+@[\w-]+\.[\w.]+"#),
         ]
     }()
@@ -516,6 +516,11 @@ enum SensitiveShield {
             return area != 0 && area != 666 && area < 900 && group != 0 && serial != 0
         case .vin:
             return !strict || (value.count == 17 && vinCheckDigitValid(value))
+        case .idNumber, .iqama:
+            // Labelled values are flagged even if OCR broke a digit;
+            // unlabelled 10-digit runs must pass the Saudi checksum
+            // so ordinary numbers are not covered.
+            return !strict || saudiIDChecksumValid(value)
         case .phone:
             return (7...15).contains(digits.count)
         case .bankAccount:
@@ -544,6 +549,19 @@ enum SensitiveShield {
         }
         let check = sum % 11
         return chars[8] == (check == 10 ? "X" : Character(String(check)))
+    }
+
+    static func saudiIDChecksumValid(_ raw: String) -> Bool {
+        let digits = normalizedDigitsPreservingPositions(raw)
+            .filter(\.isNumber).compactMap { $0.wholeNumberValue }
+        guard digits.count == 10, digits[0] == 1 || digits[0] == 2 else { return false }
+        var sum = 0
+        for (i, d) in digits.enumerated() {
+            var v = d
+            if i % 2 == 0 { v *= 2; if v > 9 { v -= 9 } }
+            sum += v
+        }
+        return sum % 10 == 0
     }
 
     static func luhnValid(_ raw: String) -> Bool {
