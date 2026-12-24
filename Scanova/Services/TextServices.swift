@@ -364,6 +364,17 @@ enum SensitiveShield {
         let full = NSRange(location: 0, length: ns.length)
         func add(_ kind: SensitiveKind, _ range: NSRange, strict: Bool) {
             guard range.location != NSNotFound, range.length > 0 else { return }
+            // A Saudi CR number is ten digits and can resemble a national ID.
+            // Preserve the explicit CR label's semantic kind instead of
+            // letting the earlier standalone ID detector claim the same span.
+            if kind == .idNumber {
+                let prefixStart = max(0, range.location - 48)
+                let prefix = ns.substring(with: NSRange(
+                    location: prefixStart, length: range.location - prefixStart))
+                if prefix.range(
+                    of: #"(?i)(?:cr\\s*(?:number|no\\.?)?|commercial\\s+registr(?:y|ation)|السجل التجاري|رقم السجل)\\s*[:：#-]?\\s*$"#,
+                    options: .regularExpression) != nil { return }
+            }
             let value = ns.substring(with: range)
                 .trimmingCharacters(in: .whitespaces)
             guard !value.isEmpty, valid(kind, value, strict: strict) else { return }
