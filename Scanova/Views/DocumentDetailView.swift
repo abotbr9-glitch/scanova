@@ -98,7 +98,7 @@ struct DocumentDetailView: View {
             Label("\(doc.pageCount)", systemImage: "doc.on.doc")
             Label(ByteCountFormatter.string(fromByteCount: doc.fileSize, countStyle: .file),
                   systemImage: "internaldrive")
-            Label(doc.category, systemImage: "tag")
+            Label(categoryTitle(doc.category, l), systemImage: "tag")
             Spacer()
             Button { store.update(doc.id) { $0.isFavorite.toggle() } } label: {
                 Image(systemName: doc.isFavorite ? "star.fill" : "star")
@@ -129,12 +129,12 @@ struct DocumentDetailView: View {
                 Divider()
                 Menu(l.s("نقل إلى مجلد", "Move to Folder")) {
                     ForEach(store.folders) { folder in
-                        Button(folder.name) { store.update(doc.id) { $0.folderID = folder.id } }
+                        Button(categoryTitle(folder.name, l)) { store.update(doc.id) { $0.folderID = folder.id } }
                     }
                 }
                 Menu(l.s("التصنيف", "Category")) {
                     ForEach(defaultCategories, id: \.self) { cat in
-                        Button(cat) { store.setCategory(doc.id, cat) }
+                        Button(categoryTitle(cat, l)) { store.setCategory(doc.id, cat) }
                     }
                 }
                 Button { renameText = doc.title; showRename = true } label: {

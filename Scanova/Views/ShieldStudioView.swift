@@ -21,51 +21,65 @@ struct ShieldStudioView: View {
     @State private var exportedURL: URL?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Button { pickDoc = true } label: {
-                    Label(doc?.title ?? l.s("اختر مستنداً للحماية", "Choose a document to protect"),
-                          systemImage: "shield.lefthalf.filled")
-                }
+        // The canvas is OUTSIDE any ScrollView: a one-finger drag on
+        // the page must draw a mark, never scroll the whole screen
+        // (the outer ScrollView was stealing the drag, so the page
+        // moved and no mark appeared). Only the section below the
+        // canvas scrolls. Two-finger pan/zoom stays inside the
+        // canvas UIScrollView (pan minimumNumberOfTouches = 2).
+        VStack(alignment: .leading, spacing: 10) {
+            Button { pickDoc = true } label: {
+                Label(doc?.title ?? l.s("اختر مستنداً للحماية", "Choose a document to protect"),
+                      systemImage: "shield.lefthalf.filled")
+            }
+            if pages.isEmpty {
                 Text(l.s("الاكتشاف يقترح فقط؛ لن يُحجب أي شيء إلا بموافقتك أو بتحديدك اليدوي.",
                          "Detection only suggests; nothing is redacted without your approval or your own manual marking."))
                     .font(.caption).foregroundStyle(.secondary)
-                if working {
-                    HStack { ProgressView()
-                        Text(l.s("جارٍ الفحص…", "Scanning…")) }
-                }
-                if !pages.isEmpty {
-                    toolbar
-                    Text(l.s("قرّب بإصبعين للتكبير، ومرّر بإصبعين فوق وتحت ويمين ويسار للتحريك. واسحب بإصبع واحد للتظليل، واسحب زاوية التظليل لتكبيره أو تصغيره.",
-                             "Pinch with two fingers to zoom, drag with two fingers up, down, left and right to move. Drag with one finger to mark, and drag a corner of a mark to enlarge or shrink it."))
-                        .font(.caption).foregroundStyle(.secondary)
-                    preview
-                    pageBar
-                }
-                if doc != nil && !working {
-                    suggestionsSection
-                    auditSection
-                    PrimaryButton(title: l.s("تطبيق الحماية وحفظ نسخة آمنة",
-                                             "Apply protection & save safe copy"),
-                                  icon: "eye.slash.fill") { export() }
-                        .disabled(!canExport || working)
-                    if let exportedURL {
-                        ShareLink(item: exportedURL) {
-                            Label(l.s("مشاركة النسخة المحمية", "Share protected copy"),
-                                  systemImage: "square.and.arrow.up")
+            }
+            if working {
+                HStack { ProgressView()
+                    Text(l.s("جارٍ الفحص…", "Scanning…")) }
+            }
+            if !pages.isEmpty {
+                toolbar
+                Text(l.s("اسحب بإصبع واحد للتظليل. قرّب بإصبعين للتكبير ومرّر بإصبعين للتحريك. واسحب زاوية أو حافة التظليل لتكبيره أو تصغيره بالعرض والارتفاع.",
+                         "Drag with one finger to mark. Pinch with two fingers to zoom and drag with two fingers to move. Drag a corner or edge of a mark to resize its width and height."))
+                    .font(.caption).foregroundStyle(.secondary)
+                preview
+                pageBar
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if doc != nil && !working {
+                        suggestionsSection
+                        auditSection
+                        PrimaryButton(title: l.s("تطبيق الحماية وحفظ نسخة آمنة",
+                                                 "Apply protection & save safe copy"),
+                                      icon: "eye.slash.fill") { export() }
+                            .disabled(!canExport || working)
+                        if let exportedURL {
+                            ShareLink(item: exportedURL) {
+                                Label(l.s("مشاركة النسخة المحمية", "Share protected copy"),
+                                      systemImage: "square.and.arrow.up")
+                            }
                         }
+                        Button(role: .destructive) {
+                            if let doc { ShieldSessionStore.clear(documentID: doc.id) }
+                            studio = ShieldStudioState()
+                            for i in suggestions.indices { suggestions[i].status = .pending }
+                        } label: {
+                            Label(l.s("مسح جلسة العمل المحفوظة", "Clear saved work session"),
+                                  systemImage: "trash")
+                        }.font(.caption)
                     }
-                    Button(role: .destructive) {
-                        if let doc { ShieldSessionStore.clear(documentID: doc.id) }
-                        studio = ShieldStudioState()
-                        for i in suggestions.indices { suggestions[i].status = .pending }
-                    } label: {
-                        Label(l.s("مسح جلسة العمل المحفوظة", "Clear saved work session"),
-                              systemImage: "trash")
-                    }.font(.caption)
                 }
-            }.padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 8)
+            }
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
         .navigationTitle(l.s("استوديو الحماية الذكي", "Smart Shield Studio"))
         .sheet(isPresented: $pickDoc) {
             DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { picked in
@@ -90,26 +104,26 @@ struct ShieldStudioView: View {
 
     private var toolbar: some View {
         HStack(spacing: 16) {
-            Button { studio.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(!studio.canUndo)
-            Button { studio.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(!studio.canRedo)
+            Button { studio.undo() } label: {
+                Label(l.s("تراجع", "Undo"), systemImage: "arrow.uturn.backward")
+                    .font(.subheadline.bold())
+            }.disabled(!studio.canUndo)
+            Button { studio.redo() } label: {
+                Label(l.s("إعادة", "Redo"), systemImage: "arrow.uturn.forward")
+                    .font(.subheadline.bold())
+            }.disabled(!studio.canRedo)
             Button { studio.duplicateSelected() } label: { Image(systemName: "plus.square.on.square") }
                 .disabled(studio.selected.isEmpty)
             Button(role: .destructive) {
-                if !studio.deleteSelectedOrLast(onPage: pageIndex) {
-                    // No manual mark: remove approved shading on this page.
-                    for i in suggestions.indices where suggestions[i].status == .approved
-                        && (located[suggestions[i].finding.text] ?? []).contains(where: { $0.pageIndex == pageIndex }) {
-                        suggestions[i].status = .pending
-                    }
-                }
+                // Deletes the manual mark only (selected, else last
+                // on this page). Approved detection shading is
+                // removed with its Ignore button, never from here.
+                _ = studio.deleteSelectedOrLast(onPage: pageIndex)
             } label: {
                 Label(l.s("حذف التظليل", "Delete mark"), systemImage: "trash")
                     .font(.subheadline.bold())
             }
-            .disabled(studio.regions(onPage: pageIndex).isEmpty
-                      && !suggestions.contains { $0.status == .approved })
+            .disabled(studio.regions(onPage: pageIndex).isEmpty)
             Menu {
                 ForEach(ShieldColor.allCases, id: \.self) { c in
                     Button(c.title(l)) { color = c; studio.recolorSelected(c) }
@@ -168,7 +182,7 @@ struct ShieldStudioView: View {
             onResizeChanged: { id, corner, pt in
                 studio.resizeLive(id, corner: corner, to: pt)
             })
-        .frame(height: 460)
+        .frame(height: 420)
         .background(Color.secondary.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.3)))
@@ -181,8 +195,7 @@ struct ShieldStudioView: View {
             .filter { $0.pageIndex == pageIndex }
             .enumerated()
             .map { (offset: $0.offset,
-                    rect: SensitiveShield.expandedForCoverage($0.element.rect,
-                                                              value: s.finding.text)) }
+                    rect: SensitiveShield.padded($0.element.rect)) }
     }
 
     // MARK: Suggestions & audit
@@ -352,7 +365,7 @@ struct ShieldStudioView: View {
                 values.append(s.finding.text)
                 rects += (located[s.finding.text] ?? []).map {
                     .init(pageIndex: $0.pageIndex,
-                          rect: SensitiveShield.expandedForCoverage($0.rect, value: s.finding.text),
+                          rect: SensitiveShield.padded($0.rect),
                           colorRaw: color.rawValue)
                 }
             }
@@ -562,21 +575,32 @@ private final class ShieldCanvasContentView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // A second finger means pinch/two-finger pan in the scroll
+        // view: abandon any one-finger draw/move/resize at once.
+        if (event?.allTouches?.count ?? touches.count) > 1 {
+            mode = .idle; dragRect = nil; setNeedsDisplay(); return
+        }
         guard let c = config, touches.count == 1,
               let p = touches.first?.location(in: self) else { return }
         let n = norm(p)
         if c.selected.count == 1,
            let region = c.regions.first(where: { c.selected.contains($0.id) }) {
+            // Nearest of the 8 handles (4 corners + 4 edges) wins,
+            // hit area in screen points, independent of zoom.
+            let zoom = superview?.transform.a ?? 1
+            var best: (ShieldCorner, CGFloat)?
             for corner in ShieldCorner.allCases {
                 let hp = corner.point(in: region.rect)
                 let view = CGPoint(x: hp.x * bounds.width, y: hp.y * bounds.height)
-                // Hit area in screen points, independent of zoom.
-                let zoom = superview?.transform.a ?? 1
-                if hypot(p.x - view.x, p.y - view.y) <= 34 / max(zoom, 0.5) {
-                    c.onResizeBegan(region.id)
-                    mode = .resizing(id: region.id, corner: corner)
-                    return
+                let d = hypot(p.x - view.x, p.y - view.y)
+                if d <= 34 / max(zoom, 0.5), best == nil || d < best!.1 {
+                    best = (corner, d)
                 }
+            }
+            if let best {
+                c.onResizeBegan(region.id)
+                mode = .resizing(id: region.id, corner: best.0)
+                return
             }
         }
         if let hit = c.regions.last(where: { $0.rect.contains(n) }) {
@@ -587,7 +611,8 @@ private final class ShieldCanvasContentView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let c = config, let p = touches.first?.location(in: self) else { return }
+        guard (event?.allTouches?.count ?? 1) == 1,
+              let c = config, let p = touches.first?.location(in: self) else { return }
         let n = norm(p)
         switch mode {
         case .pendingDraw(let start, let startNorm):

@@ -83,7 +83,7 @@ struct DocumentsView: View {
                                     store.move(selection, to: folder)
                                     folderFilter = folder.id
                                     selection = []; selecting = false
-                                } label: { Label(folder.name, systemImage: "folder") }
+                                } label: { Label(categoryTitle(folder.name, l), systemImage: "folder") }
                             }
                             Divider()
                             Button { moveToNewFolder = true } label: {
@@ -161,7 +161,7 @@ struct DocumentsView: View {
                 chip(l.s("⭐ المفضلة", "⭐ Favorites"), active: favoritesOnly) {
                     favoritesOnly = true; folderFilter = nil }
                 ForEach(store.folders.filter { $0.parentID == nil }) { folder in
-                    chip(folder.name, active: folderFilter == folder.id && !favoritesOnly) {
+                    chip(categoryTitle(folder.name, l), active: folderFilter == folder.id && !favoritesOnly) {
                         folderFilter = folder.id; favoritesOnly = false }
                         .contextMenu {
                             Button(role: .destructive) { store.deleteFolder(folder.id) } label: {

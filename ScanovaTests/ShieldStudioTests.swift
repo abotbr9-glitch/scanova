@@ -172,3 +172,165 @@ final class ShieldCanvasTests: XCTestCase {
         XCTAssertFalse(s.deleteSelectedOrLast(onPage: 0))
     }
 }
+
+final class ShieldHardTestTests: XCTestCase {
+    /// Every sensitive value in the user's 10-page secret10.pdf,
+    /// each page different, English labels. Detection must return
+    /// the EXACT value (no truncation, no label attached).
+    func testSecret10EveryValueExact() {
+        let text = """
+        Page 1 - Personal
+        Name: Person1
+        National ID: 1018765432
+        Passport: X1234567
+        Phone: 0511234567
+        Email: person1@example.com
+        Page 2 - Bank
+        Bank: Bank2
+        IBAN: SA2420000001234567891234
+        Account: 608010167529
+        Card: 4111 1111 1111 1112
+        SWIFT: RJHISAR2
+        Page 3 - Crypto
+        Binance UID: 123456783
+        BTC Wallet: bc1qxy3examplewallet
+        ETH Wallet: 0x1234567890abcdef3
+        API Key: testkey3abcdef
+        Secret: testsecret3xyz
+        Page 4 - Medical
+        Patient ID: MED-7784
+        Insurance: INS-556674
+        Blood Type: O+
+        Doctor: Dr Test4
+        Phone: 0555000114
+        Page 5 - Company
+        CR: 1010123455
+        VAT: 300123456700005
+        Tax ID: TAX-59988
+        Employee ID: EMP-4455
+        Salary: 15005 SAR
+        Page 6 - University
+        Student ID: STU-778896
+        Email: student6@university.example
+        GPA: 3.6
+        Phone: 0501234566
+        Page 7 - Travel
+        Passport: Y7876543
+        Visa: VISA-7112233
+        Flight: SV700
+        Seat: 7A
+        Booking: ABC723
+        Page 8 - Vehicle
+        Plate: ABC 8234
+        VIN: 1HGCM82633A823456
+        License: DL-898765
+        Insurance: CAR-INS-8
+        Page 9 - Accounts
+        Username: user9
+        Password: TestPass9!
+        OTP: 456789
+        Recovery Email: rec9@example.com
+        2FA Secret: JBSWY3DPEHPK3PX9
+        Page 10 - Government
+        Iqama: 21087654321
+        Border No: B10123456
+        Absher ID: AB10998877
+        Address: Riyadh District 10
+        Postal: 123410
+        """
+        let found = SensitiveShield.dedupedFindings(SensitiveShield.detect(in: text))
+        let values = Set(found.map(\.text))
+        let expected = [
+            "Person1", "1018765432", "X1234567", "0511234567", "person1@example.com",
+            "SA2420000001234567891234", "608010167529", "4111 1111 1111 1112", "RJHISAR2",
+            "123456783", "bc1qxy3examplewallet", "0x1234567890abcdef3",
+            "testkey3abcdef", "testsecret3xyz",
+            "MED-7784", "INS-556674", "O+", "Dr Test4", "0555000114",
+            "1010123455", "300123456700005", "TAX-59988", "EMP-4455", "15005 SAR",
+            "STU-778896", "student6@university.example", "0501234566",
+            "Y7876543", "VISA-7112233", "SV700", "ABC723",
+            "ABC 8234", "1HGCM82633A823456", "DL-898765", "CAR-INS-8",
+            "user9", "TestPass9!", "456789", "rec9@example.com", "JBSWY3DPEHPK3PX9",
+            "21087654321", "B10123456", "AB10998877", "Riyadh District 10", "123410",
+        ]
+        for v in expected {
+            XCTAssertTrue(values.contains(v), "missing or inexact: \(v) — got \(values.sorted())")
+        }
+        // Ordinary values stay visible.
+        XCTAssertFalse(values.contains("3.6"))
+        XCTAssertFalse(values.contains("7A"))
+    }
+
+    func testArabicLabelsExact() {
+        let text = """
+        الاسم: سلطان الشراري
+        رقم الهوية: 1018765432
+        رقم الإقامة: 2108765432
+        رقم الجوال: 0555950744
+        البريد الإلكتروني: test@example.com
+        رقم الحساب: 608010167519
+        الآيبان: SA4420000001234567891234
+        التأمين: INS-556677
+        السجل التجاري: 1010123456
+        الرقم الضريبي: 300123456700003
+        الرقم الوظيفي: EMP-445566
+        الراتب: 15000
+        الرقم الجامعي: STU-778899
+        التأشيرة: VISA-7112233
+        رقم الحجز: ABC723
+        اللوحة: ABC 1234
+        اسم المستخدم: user9
+        كلمة المرور: TestPass9
+        رمز التحقق: 456789
+        رقم الحدود: B10123456
+        العنوان: الرياض حي النرجس
+        الرمز البريدي: 123410
+        المحفظة: bc1qxy3examplewallet
+        """
+        let values = Set(SensitiveShield.detect(in: text).map(\.text))
+        for v in ["سلطان الشراري", "1018765432", "2108765432", "0555950744",
+                  "test@example.com", "608010167519", "SA4420000001234567891234",
+                  "INS-556677", "1010123456", "300123456700003", "EMP-445566",
+                  "15000", "STU-778899", "VISA-7112233", "ABC723", "ABC 1234",
+                  "user9", "TestPass9", "456789", "B10123456",
+                  "الرياض حي النرجس", "123410", "bc1qxy3examplewallet"] {
+            XCTAssertTrue(values.contains(v), "missing Arabic: \(v) — got \(values.sorted())")
+        }
+    }
+
+    func testCategoryChipsTranslate() {
+        let en = L(ar: false), ar = L(ar: true)
+        XCTAssertEqual(categoryTitle("شخصي", en), "Personal")
+        XCTAssertEqual(categoryTitle("عمل", en), "Work")
+        XCTAssertEqual(categoryTitle("فواتير", en), "Invoices")
+        XCTAssertEqual(categoryTitle("عقود", en), "Contracts")
+        XCTAssertEqual(categoryTitle("هوية ومستندات", en), "ID & Documents")
+        XCTAssertEqual(categoryTitle("تعليم", en), "Education")
+        XCTAssertEqual(categoryTitle("أخرى", en), "Other")
+        XCTAssertEqual(categoryTitle("تعليم", ar), "تعليم")
+        XCTAssertEqual(categoryTitle("مجلدي الخاص", en), "مجلدي الخاص")
+    }
+
+    func testDeleteManualOnlyUndoRedoAndEdgeResize() {
+        var s = ShieldStudioState()
+        let a = s.add(pageIndex: 0, rect: CGRect(x: 0.2, y: 0.2, width: 0.3, height: 0.1),
+                      color: .black)
+        // Edge handles resize one axis only (full width/height control).
+        s.beginLiveEdit()
+        s.resizeLive(a, corner: .right, to: CGPoint(x: 0.8, y: 0.99))
+        XCTAssertEqual(s.regions[0].rect.maxX, 0.8, accuracy: 0.001)
+        XCTAssertEqual(s.regions[0].rect.maxY, 0.3, accuracy: 0.001)
+        s.resizeLive(a, corner: .bottom, to: CGPoint(x: 0.01, y: 0.6))
+        XCTAssertEqual(s.regions[0].rect.maxY, 0.6, accuracy: 0.001)
+        XCTAssertEqual(s.regions[0].rect.minX, 0.2, accuracy: 0.001)
+        // Delete removes the manual mark; undo brings it back; redo deletes again.
+        XCTAssertTrue(s.deleteSelectedOrLast(onPage: 0))
+        XCTAssertTrue(s.regions.isEmpty)
+        s.undo(); XCTAssertEqual(s.regions.count, 1)
+        s.redo(); XCTAssertTrue(s.regions.isEmpty)
+        s.undo(); XCTAssertEqual(s.regions.count, 1)
+        // Nothing manual on another page: delete does nothing there.
+        XCTAssertFalse(s.deleteSelectedOrLast(onPage: 3))
+        XCTAssertEqual(s.regions.count, 1)
+    }
+}

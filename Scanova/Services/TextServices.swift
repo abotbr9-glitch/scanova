@@ -184,6 +184,7 @@ enum SensitiveKind: String, CaseIterable {
     case nationalAddress, commercialRegister, taxNumber
     case medicalFile, insurancePolicy, plate, vin, employeeId, studentId
     case secret, cryptoWallet, financial, companyId
+    case personName, username, address, travel, exchangeAccount
     func title(_ l: L) -> String {
         switch self {
         case .email: return l.s("بريد إلكتروني", "Email")
@@ -216,6 +217,11 @@ enum SensitiveKind: String, CaseIterable {
         case .cryptoWallet: return l.s("محفظة رقمية", "Crypto wallet")
         case .financial: return l.s("بيانات مالية", "Financial data")
         case .companyId: return l.s("معرف شركة", "Company ID")
+        case .personName: return l.s("اسم شخص", "Person name")
+        case .username: return l.s("اسم مستخدم", "Username")
+        case .address: return l.s("عنوان", "Address")
+        case .travel: return l.s("بيانات سفر/حجز", "Travel / booking")
+        case .exchangeAccount: return l.s("حساب منصة/محفظة", "Exchange / wallet account")
         }
     }
 }
@@ -239,7 +245,7 @@ enum SensitiveShield {
         let token = #"[A-Za-z0-9][A-Za-z0-9\-]{2,30}"#
         return [
             (.secret, ["password", "passcode", "pin code", "pin", "otp", "one[- ]time (?:code|password)",
-                       "api key", "secret key", "كلمة المرور", "كلمه المرور", "الرقم السري", "رمز التحقق", "رمز الدخول"],
+                       "api key", "secret key", "2fa secret", "secret", "المفتاح السري", "كلمة المرور", "كلمه المرور", "الرقم السري", "رمز التحقق", "رمز الدخول"],
              #"\S{4,64}"#),
             (.cvv, ["cvv", "cvc", "security code", "card verification", "رمز تحقق البطاقة"],
              #"[0-9٠-٩]{3,4}"#),
@@ -251,10 +257,10 @@ enum SensitiveShield {
             (.bloodType, ["blood type", "blood group", "فصيلة الدم", "فصيله الدم"],
              #"(?:AB|A|B|O)\s?[+-]"#),
             (.iqama, ["iqama", "residence permit", "رقم الإقامة", "رقم الاقامة", "الإقامة", "الاقامة"],
-             #"[0-9٠-٩]{10}"#),
+             #"[0-9٠-٩]{10,11}"#),
             (.idNumber, ["national id", "saudi id", "identity number", "id number", "civil id",
                          "رقم الهوية", "رقم الهويه", "الهوية الوطنية", "الهوية", "الهويه"],
-             #"[0-9٠-٩]{10}"#),
+             #"[0-9٠-٩]{10,11}"#),
             (.passport, ["passport", "رقم الجواز", "الجواز", "جواز السفر"],
              #"[A-Za-z0-9]{6,12}"#),
             (.license, ["driving licen[cs]e", "driver'?s licen[cs]e", "licen[cs]e number",
@@ -263,7 +269,7 @@ enum SensitiveShield {
             (.ssn, ["social security", "ssn", "الضمان الاجتماعي"],
              #"[0-9]{3}[ \-][0-9]{2}[ \-][0-9]{4}|[0-9]{9}"#),
             (.governmentId, ["national insurance", "nhs number", "medicare", "medicaid",
-                             "voter id", "military id", "state id", "emirates id", "qatar id",
+                             "voter id", "military id", "state id", "emirates id", "qatar id", "border number", "border no", "absher id", "absher", "رقم الحدود", "رقم أبشر", "أبشر",
                              "kuwait civil id", "bahrain id", "oman id", "رقم تعريف", "الرقم المدني"],
              token),
             (.iban, ["iban", "الآيبان", "الايبان", "آيبان", "ايبان"],
@@ -282,13 +288,13 @@ enum SensitiveShield {
             (.commercialRegister, ["commercial register", "commercial registration", "cr number", "cr",
                                    "السجل التجاري", "رقم السجل"],
              #"[0-9٠-٩]{10}"#),
-            (.taxNumber, ["tax number", "vat number", "tax id", "vat id", "ein",
+            (.taxNumber, ["tax number", "vat number", "tax id", "vat id", "vat", "ein",
                           "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "الضريبي"],
-             #"[0-9](?:[ \-]?[0-9]){8,16}"#),
+             #"(?:[0-9](?:[ \-]?[0-9]){8,16}|[A-Za-z]{2,4}-[0-9]{4,10})"#),
             (.medicalFile, ["patient file", "medical file", "patient id", "medical record",
                             "file number", "الملف الطبي", "ملف طبي", "رقم الملف", "رقم ملف المريض"],
              token),
-            (.insurancePolicy, ["insurance policy", "policy number", "insurance number",
+            (.insurancePolicy, ["insurance policy", "policy number", "insurance number", "car insurance", "insurance",
                                 "member id", "بوليصة التأمين", "رقم التأمين", "رقم البوليصة", "التأمين", "تأمين"],
              token),
             (.vin, ["vin", "vehicle identification", "chassis", "رقم الهيكل", "الهيكل"],
@@ -316,6 +322,23 @@ enum SensitiveShield {
             (.secret, ["bearer token", "access token", "refresh token", "private key",
                        "seed phrase", "recovery phrase", "رمز الدخول السري", "المفتاح الخاص"],
              #"\S{4,128}"#),
+            (.exchangeAccount, ["binance uid", "exchange uid", "binance id", "exchange id",
+                                "btc wallet", "eth wallet", "crypto wallet", "wallet address", "wallet",
+                                "معرف بينانس", "محفظة بيتكوين", "محفظة إيثيريوم", "عنوان المحفظة", "المحفظة"],
+             #"[A-Za-z0-9][A-Za-z0-9\-]{2,70}"#),
+            (.username, ["username", "user name", "اسم المستخدم"],
+             #"\S{3,64}"#),
+            (.travel, ["visa number", "visa", "booking reference", "booking number", "booking",
+                       "flight number", "flight", "رقم التأشيرة", "التأشيرة", "رقم الحجز", "الحجز", "رقم الرحلة"],
+             token),
+            (.personName, ["full name", "client name", "customer name", "account holder",
+                           "name", "client", "customer", "driver", "doctor",
+                           "الاسم الكامل", "اسم العميل", "اسم صاحب الحساب", "الاسم", "العميل", "السائق", "الطبيب"],
+             #"(?:[^\n,;]{2,40}(?:,[^\n,;]{2,30})?)"#),
+            (.address, ["postal code", "zip code", "postal", "الرمز البريدي"],
+             #"[0-9٠-٩]{4,6}"#),
+            (.address, ["home address", "address", "العنوان"],
+             #"(?:[^\n,;]{3,50}(?:,[^\n,;]{2,40})?)"#),
             (.phone, ["phone", "mobile", "telephone", "cell", "whatsapp",
                       "رقم الجوال", "الجوال", "الهاتف", "رقم الهاتف"],
              #"\+?[0-9][0-9\s\-()]{6,}[0-9]"#),
@@ -441,8 +464,10 @@ enum SensitiveShield {
             return !strict || (value.count == 17 && vinCheckDigitValid(value))
         case .phone:
             return (7...15).contains(digits.count)
-        case .bankAccount, .taxNumber:
+        case .bankAccount:
             return digits.count >= 6
+        case .taxNumber:
+            return digits.count >= 5
         default:
             return true
         }

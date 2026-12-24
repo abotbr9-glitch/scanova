@@ -109,15 +109,19 @@ struct ShieldStudioState: Equatable {
         case .topRight: maxX = p.x; minY = p.y
         case .bottomLeft: minX = p.x; maxY = p.y
         case .bottomRight: maxX = p.x; maxY = p.y
+        case .top: minY = p.y
+        case .bottom: maxY = p.y
+        case .left: minX = p.x
+        case .right: maxX = p.x
         }
         // Keep a usable minimum size; dragging past the opposite edge
         // stops at the minimum instead of flipping the region.
         if maxX - minX < 0.02 {
-            if corner == .topLeft || corner == .bottomLeft { minX = maxX - 0.02 }
+            if corner == .topLeft || corner == .bottomLeft || corner == .left { minX = maxX - 0.02 }
             else { maxX = minX + 0.02 }
         }
         if maxY - minY < 0.015 {
-            if corner == .topLeft || corner == .topRight { minY = maxY - 0.015 }
+            if corner == .topLeft || corner == .topRight || corner == .top { minY = maxY - 0.015 }
             else { maxY = minY + 0.015 }
         }
         regions[i].rect = Self.clamp(CGRect(x: minX, y: minY,
@@ -133,7 +137,15 @@ struct ShieldStudioState: Equatable {
     /// deletes a visible mark instead of silently doing nothing.
     @discardableResult
     mutating func deleteSelectedOrLast(onPage page: Int) -> Bool {
-        if !selected.isEmpty { deleteSelected(); return true }
+        // Manual marks only, and only on the page being viewed:
+        // approved detection shading is never deleted by this button.
+        let selectedHere = regions.filter { selected.contains($0.id) && $0.pageIndex == page }
+        if !selectedHere.isEmpty {
+            checkpoint()
+            regions.removeAll { selected.contains($0.id) && $0.pageIndex == page }
+            selected = selected.intersection(Set(regions.map(\.id)))
+            return true
+        }
         guard let last = regions.last(where: { $0.pageIndex == page }) else { return false }
         checkpoint()
         regions.removeAll { $0.id == last.id }
@@ -176,12 +188,17 @@ struct ShieldStudioState: Equatable {
 
 enum ShieldCorner: CaseIterable {
     case topLeft, topRight, bottomLeft, bottomRight
+    case top, bottom, left, right
     func point(in r: CGRect) -> CGPoint {
         switch self {
         case .topLeft: return CGPoint(x: r.minX, y: r.minY)
         case .topRight: return CGPoint(x: r.maxX, y: r.minY)
         case .bottomLeft: return CGPoint(x: r.minX, y: r.maxY)
         case .bottomRight: return CGPoint(x: r.maxX, y: r.maxY)
+        case .top: return CGPoint(x: r.midX, y: r.minY)
+        case .bottom: return CGPoint(x: r.midX, y: r.maxY)
+        case .left: return CGPoint(x: r.minX, y: r.midY)
+        case .right: return CGPoint(x: r.maxX, y: r.midY)
         }
     }
 }

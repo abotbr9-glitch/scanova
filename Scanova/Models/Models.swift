@@ -107,3 +107,19 @@ enum SortOrder: String, CaseIterable {
 }
 
 let defaultCategories = ["شخصي", "عمل", "فواتير", "عقود", "هوية ومستندات", "تعليم", "أخرى"]
+
+/// Display name for a category/folder. The seven built-in categories
+/// are stored in Arabic (existing data) but shown in the app language;
+/// folders the user named themselves are shown exactly as named.
+func categoryTitle(_ name: String, _ l: L) -> String {
+    switch name {
+    case "شخصي": return l.s("شخصي", "Personal")
+    case "عمل": return l.s("عمل", "Work")
+    case "فواتير": return l.s("فواتير", "Invoices")
+    case "عقود": return l.s("عقود", "Contracts")
+    case "هوية ومستندات": return l.s("هوية ومستندات", "ID & Documents")
+    case "تعليم": return l.s("تعليم", "Education")
+    case "أخرى": return l.s("أخرى", "Other")
+    default: return name
+    }
+}
