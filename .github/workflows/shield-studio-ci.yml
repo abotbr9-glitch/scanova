@@ -13,7 +13,7 @@ concurrency:
 jobs:
   compile-and-test:
     name: Compile and test Scanova
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - name: Check out repository
