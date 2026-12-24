@@ -103,8 +103,17 @@ struct ConvertView: View {
     @State private var textInput = ""
     @State private var textTitle = ""
     @State private var selected: ScanDocument?
-    @State private var shareURLs: [URL] = []
-    @State private var showShare = false
+    // The share sheet is presented with `sheet(item:)` and the files
+    // travel inside the item itself. The old pair (shareURLs +
+    // showShare set in the same tick) let SwiftUI build the sheet
+    // with the still-empty initial array, so the first JPG tap
+    // showed an empty share sheet and only a later tap worked.
+    @State private var sharePayload: SharePayload?
+
+    private struct SharePayload: Identifiable {
+        let id = UUID()
+        let urls: [URL]
+    }
 
     var body: some View {
         Form {
@@ -160,8 +169,8 @@ struct ConvertView: View {
                 }
             }
         }
-        .sheet(isPresented: $showShare) {
-            ActivityView(items: shareURLs)
+        .sheet(item: $sharePayload) { payload in
+            ActivityView(items: payload.urls)
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil },
                set: { if !$0 { message = nil } })) { Button(l.s("حسناً", "OK")) { message = nil } }
@@ -172,30 +181,38 @@ struct ConvertView: View {
             message = l.s("تعذر قراءة المستند.", "Could not read the document."); return }
         var urls: [URL] = []
         let safeTitle = doc.title.replacingOccurrences(of: "/", with: "-")
+        // Fresh folder per conversion: never hand the share sheet a
+        // stale same-named file from an earlier conversion.
+        let outDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("scanova-convert-\(UUID().uuidString)", isDirectory: true)
+        guard (try? FileManager.default.createDirectory(
+            at: outDir, withIntermediateDirectories: true)) != nil else {
+            message = l.s("تعذر تجهيز ملفات التحويل.", "Could not prepare converted files."); return }
         switch format {
         case .jpg, .png:
             for (i, image) in PDFService.pageImages(from: data).enumerated() {
                 let ext = format == .jpg ? "jpg" : "png"
                 let bytes = format == .jpg ? image.jpegData(compressionQuality: 0.9) : image.pngData()
                 guard let bytes else { continue }
-                let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(safeTitle)-\(i + 1).\(ext)")
-                try? bytes.write(to: url); urls.append(url)
+                let url = outDir.appendingPathComponent("\(safeTitle)-\(i + 1).\(ext)")
+                // Only files actually written reach the share sheet.
+                if (try? bytes.write(to: url, options: .atomic)) != nil { urls.append(url) }
             }
         case .text:
             var text = PDFService.extractText(from: data)
             if text.isEmpty { text = doc.ocrText }
             if !text.isEmpty {
-                let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("\(safeTitle).txt")
-                try? text.write(to: url, atomically: true, encoding: .utf8)
-                urls.append(url)
+                let url = outDir.appendingPathComponent("\(safeTitle).txt")
+                if (try? text.write(to: url, atomically: true, encoding: .utf8)) != nil {
+                    urls.append(url)
+                }
             }
         }
         guard !urls.isEmpty else {
             message = l.s("لا توجد نتيجة للتحويل في هذا المستند.", "Nothing to convert in this document."); return }
-        shareURLs = urls
-        showShare = true
+        // Files are fully generated above; presenting carries them
+        // atomically, so JPG and PNG work on the very first tap.
+        sharePayload = SharePayload(urls: urls)
     }
 }
 
