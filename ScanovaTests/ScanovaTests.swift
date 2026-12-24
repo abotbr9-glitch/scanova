@@ -617,3 +617,36 @@ final class ShieldEditStateTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class MultiSelectMoveTests: XCTestCase {
+    func testMoveSelectedToExistingFolder() {
+        let store = DocumentStore()
+        let a = store.importPDF(data: Data(), title: "move-a")
+        let b = store.importPDF(data: Data(), title: "move-b")
+        let target = store.folders.first { $0.name == "تعليم" }!
+        store.move([a.id, b.id], to: target)
+        for id in [a.id, b.id] {
+            let doc = store.documents.first { $0.id == id }!
+            XCTAssertEqual(doc.folderID, target.id)
+            XCTAssertEqual(doc.category, "تعليم")
+        }
+        store.deletePermanently([a.id, b.id])
+    }
+    func testCreateFolderAndMoveSelected() {
+        let store = DocumentStore()
+        let a = store.importPDF(data: Data(), title: "move-c")
+        let folder = store.createFolderAndMove([a.id], name: "  ملفاتي  ")
+        XCTAssertNotNil(folder)
+        XCTAssertEqual(folder?.name, "ملفاتي")
+        let doc = store.documents.first { $0.id == a.id }!
+        XCTAssertEqual(doc.folderID, folder?.id)
+        XCTAssertEqual(doc.category, "ملفاتي")
+        // Same name reuses the folder instead of duplicating it.
+        let again = store.createFolderAndMove([a.id], name: "ملفاتي")
+        XCTAssertEqual(again?.id, folder?.id)
+        XCTAssertNil(store.createFolderAndMove([a.id], name: "   "))
+        store.deletePermanently([a.id])
+        if let folder { store.deleteFolder(folder.id) }
+    }
+}

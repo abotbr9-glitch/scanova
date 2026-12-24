@@ -128,6 +128,24 @@ final class DocumentStore: ObservableObject {
         let folderID = folders.first { $0.name == category }?.id
         update(id) { $0.category = category; $0.folderID = folderID }
     }
+    /// Move selected documents into an existing folder/category.
+    func move(_ ids: Set<UUID>, to folder: DocFolder) {
+        for id in ids { update(id) { $0.folderID = folder.id; $0.category = folder.name } }
+    }
+    /// Create a folder (or reuse one with the same name) and move the
+    /// selected documents into it. Returns the folder, nil for empty name.
+    @discardableResult
+    func createFolderAndMove(_ ids: Set<UUID>, name: String) -> DocFolder? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let existing = folders.first(where: { $0.name == trimmed }) {
+            move(ids, to: existing); return existing
+        }
+        let folder = DocFolder(name: trimmed)
+        folders.append(folder); save()
+        move(ids, to: folder)
+        return folder
+    }
     func trash(_ ids: Set<UUID>) { for id in ids { update(id) { $0.isTrashed = true } } }
     func restore(_ ids: Set<UUID>) { for id in ids { update(id) { $0.isTrashed = false } } }
     func deletePermanently(_ ids: Set<UUID>) {

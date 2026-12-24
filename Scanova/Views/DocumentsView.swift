@@ -12,6 +12,8 @@ struct DocumentsView: View {
     @State private var newFolder = false
     @State private var folderName = ""
     @State private var folderFilter: UUID?
+    @State private var moveToNewFolder = false
+    @State private var moveFolderName = ""
 
     private var docs: [ScanDocument] {
         var list = store.active
@@ -69,6 +71,24 @@ struct DocumentsView: View {
                         Button(l.s("حذف (\(selection.count))", "Delete (\(selection.count))")) {
                             store.trash(selection); selection = []; selecting = false
                         }.foregroundStyle(Theme.danger)
+                        Menu {
+                            ForEach(store.folders.filter { $0.parentID == nil }) { folder in
+                                Button {
+                                    store.move(selection, to: folder)
+                                    folderFilter = folder.id
+                                    selection = []; selecting = false
+                                } label: { Label(folder.name, systemImage: "folder") }
+                            }
+                            Divider()
+                            Button { moveToNewFolder = true } label: {
+                                Label(l.s("مجلد جديد…", "New Folder…"),
+                                      systemImage: "folder.badge.plus")
+                            }
+                        } label: {
+                            Label(l.s("نقل إلى (\(selection.count))",
+                                      "Move (\(selection.count))"),
+                                  systemImage: "folder")
+                        }
                         Spacer()
                         ShareLink(items: selection.compactMap { id in
                             store.documents.first { $0.id == id }.map { store.fileURL($0.fileName) }
@@ -111,6 +131,18 @@ struct DocumentsView: View {
                     if !folderName.isEmpty { store.addFolder(name: folderName); folderName = "" }
                 }
                 Button(l.s("إلغاء", "Cancel"), role: .cancel) {}
+            }
+            .alert(l.s("مجلد جديد ونقل المحددة إليه", "New Folder & Move Selected"),
+                   isPresented: $moveToNewFolder) {
+                TextField(l.s("اسم المجلد", "Folder name"), text: $moveFolderName)
+                Button(l.s("إنشاء ونقل", "Create & Move")) {
+                    if let folder = store.createFolderAndMove(selection, name: moveFolderName) {
+                        folderFilter = folder.id
+                        selection = []; selecting = false
+                    }
+                    moveFolderName = ""
+                }
+                Button(l.s("إلغاء", "Cancel"), role: .cancel) { moveFolderName = "" }
             }
         }
     }
