@@ -382,7 +382,7 @@ enum SensitiveShield {
         }
         // Explicit credential assignment pass: handles password/OTP values
         // even when punctuation or mixed-script labels confuse the generic parser.
-        let credentialPattern = #"(?i)(?<![A-Za-z])(?:password|passcode|pin(?:[ \\t]+code)?|otp|one[- ]time[ \\t]+(?:code|password)|كلمة المرور|كلمه المرور|الرقم السري|رمز التحقق|رمز الدخول)[ \\t]*[:：=][ \\t]*([^\\s,;]{4,128})"#
+        let credentialPattern = #"(?i)(?<![A-Za-z])(?:password|passcode|pin(?:[ \t]+code)?|otp|one[- ]time[ \t]+(?:code|password)|كلمة المرور|كلمه المرور|الرقم السري|رمز التحقق|رمز الدخول)[ \t]*[:：=][ \t]*([^\s,;]{4,128})"#
         if let credentialRegex = try? NSRegularExpression(pattern: credentialPattern) {
             for match in credentialRegex.matches(in: text, range: full) where match.numberOfRanges > 1 {
                 add(.secret, match.range(at: 1), strict: false)
@@ -898,14 +898,3 @@ struct ShieldEditState: Equatable {
         undoStack.append(Snapshot(chosen: chosen, manual: manual))
         chosen = next.chosen; manual = next.manual
     }
-}
-
-// MARK: - Invoice extraction
-struct InvoiceData {
-    var storeName: String?
-    var invoiceNumber: String?
-    var dateText: String?
-    var total: Double?
-    var tax: Double?
-    var items: [String] = []
-}
