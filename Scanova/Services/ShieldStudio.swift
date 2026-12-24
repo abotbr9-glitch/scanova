@@ -128,6 +128,17 @@ struct ShieldStudioState: Equatable {
         checkpoint()
         regions.removeAll { selected.contains($0.id) }; selected = []
     }
+    /// Delete button: selected regions if any, otherwise the most
+    /// recent region on the current page, so the button always
+    /// deletes a visible mark instead of silently doing nothing.
+    @discardableResult
+    mutating func deleteSelectedOrLast(onPage page: Int) -> Bool {
+        if !selected.isEmpty { deleteSelected(); return true }
+        guard let last = regions.last(where: { $0.pageIndex == page }) else { return false }
+        checkpoint()
+        regions.removeAll { $0.id == last.id }
+        return true
+    }
     mutating func duplicateSelected() {
         let copies = regions.filter { selected.contains($0.id) }
         guard !copies.isEmpty else { return }

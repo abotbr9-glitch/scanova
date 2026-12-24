@@ -158,4 +158,17 @@ final class ShieldCanvasTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(s.regions[0].rect.width, 0.02)
         XCTAssertGreaterThanOrEqual(s.regions[0].rect.height, 0.015)
     }
+
+    func testDeleteButtonDeletesSelectedThenLastOnPage() {
+        var s = ShieldStudioState()
+        s.add(pageIndex: 0, rect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.05), color: .black)
+        s.add(pageIndex: 0, rect: CGRect(x: 0.1, y: 0.3, width: 0.2, height: 0.05), color: .black)
+        s.selectOnly(nil)
+        XCTAssertTrue(s.deleteSelectedOrLast(onPage: 0))
+        XCTAssertEqual(s.regions.count, 1)
+        XCTAssertEqual(s.regions[0].rect.minY, 0.1, accuracy: 0.001)
+        XCTAssertTrue(s.deleteSelectedOrLast(onPage: 0))
+        XCTAssertTrue(s.regions.isEmpty)
+        XCTAssertFalse(s.deleteSelectedOrLast(onPage: 0))
+    }
 }
