@@ -1,17 +1,24 @@
-from PIL import Image, ImageDraw
-S=1024
-img=Image.new('RGB',(S,S),(10,28,58)); d=ImageDraw.Draw(img,'RGBA')
-for y in range(S):
-    t=y/S; d.line([(0,y),(S,y)],fill=(int(8+14*t),int(24+30*t),int(52+42*t)))
-d.ellipse([212,152,812,872],fill=(16,62,105,160))
-d.rounded_rectangle([332,212,692,812],radius=42,fill=(245,248,252))
-d.polygon([(600,212),(692,304),(600,304)],fill=(198,219,235))
-for i,(y,w,c) in enumerate([(398,250,(0,112,192)),(468,250,(120,148,175)),(608,250,(120,148,175)),(678,170,(120,148,175))]):
-    d.rounded_rectangle([392,y,392+w,y+28],radius=14,fill=c)
-d.rounded_rectangle([352,528,672,566],radius=19,fill=(0,205,235,90))
-d.rounded_rectangle([352,540,672,556],radius=8,fill=(0,205,235))
-C=(0,205,235); w=36
-for x,y,sx,sy in [(132,132,1,1),(892,132,-1,1),(132,892,1,-1),(892,892,-1,-1)]:
-    d.line([(x,y),(x+sx*168,y)],fill=C,width=w); d.line([(x,y),(x,y+sy*168)],fill=C,width=w)
-img.save('Scanova/Assets.xcassets/AppIcon.appiconset/icon.png')
-print('icon written')
+"""Verify the committed PAXDOC app icon; never regenerate/overwrite it.
+
+The icon artwork is committed in the asset catalog (1024x1024 PNG, RGB,
+no alpha, full-bleed square; Apple applies the rounded-corner mask).
+CI runs this script before building, so it only validates compliance.
+"""
+from PIL import Image
+import json, os, sys
+
+d = "Scanova/Assets.xcassets/AppIcon.appiconset"
+contents = json.load(open(os.path.join(d, "Contents.json")))
+for entry in contents["images"]:
+    path = os.path.join(d, entry["filename"])
+    if not os.path.exists(path):
+        sys.exit(f"missing icon file: {path}")
+    img = Image.open(path)
+    if img.mode != "RGB":
+        sys.exit(f"icon must have no alpha (RGB): {path} is {img.mode}")
+    size = entry["size"].split("x")[0]
+    scale = int(entry["scale"].rstrip("x"))
+    expected = int(float(size) * scale)
+    if img.size != (expected, expected):
+        sys.exit(f"icon size mismatch: {path} is {img.size}, expected {expected}x{expected}")
+print("app icon verified (committed artwork, Apple sizes, no alpha)")

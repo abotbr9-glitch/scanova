@@ -59,7 +59,7 @@ struct SplashView: View {
             VStack(spacing: 16) {
                 Image(systemName: "doc.viewfinder.fill")
                     .font(.system(size: 84)).foregroundStyle(.white)
-                Text("SCANOVA").font(.system(size: 40, weight: .bold, design: .rounded))
+                Text("PAXDOC").font(.system(size: 40, weight: .bold, design: .rounded))
                     .foregroundStyle(.white).tracking(4)
             }.scaleEffect(scale)
         }
@@ -110,7 +110,7 @@ struct LockView: View {
     var body: some View {
         VStack(spacing: 22) {
             Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(Theme.navy)
-            Text(l.s("SCANOVA مقفل", "SCANOVA is locked")).font(.title2.bold())
+            Text(l.s("PAXDOC مقفل", "PAXDOC is locked")).font(.title2.bold())
             if security.hasPasscode {
                 SecureField(l.s("رمز الدخول", "Passcode"), text: $code)
                     .keyboardType(.numberPad).multilineTextAlignment(.center)
@@ -123,12 +123,12 @@ struct LockView: View {
             }
             Button {
                 Task { _ = await security.unlockWithBiometrics(
-                    reason: l.s("فتح SCANOVA", "Unlock SCANOVA")) }
+                    reason: l.s("فتح PAXDOC", "Unlock PAXDOC")) }
             } label: {
                 Label(l.s("فتح ببصمة الوجه", "Unlock with Face ID"), systemImage: "faceid")
                     .font(.headline)
             }
         }.padding(32)
-        .task { _ = await security.unlockWithBiometrics(reason: l.s("فتح SCANOVA", "Unlock SCANOVA")) }
+        .task { _ = await security.unlockWithBiometrics(reason: l.s("فتح PAXDOC", "Unlock PAXDOC")) }
     }
 }

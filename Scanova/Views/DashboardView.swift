@@ -87,7 +87,7 @@ struct DashboardView: View {
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("SCANOVA").font(.system(size: 28, weight: .bold, design: .rounded))
+                Text("PAXDOC").font(.system(size: 28, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.navy).tracking(2)
                 Text(l.s("مساحة عمل مستنداتك", "Your document workspace"))
                     .font(.subheadline).foregroundStyle(.secondary)

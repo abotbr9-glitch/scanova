@@ -31,7 +31,7 @@ targets:
     info:
       path: Scanova/Info.plist
       properties:
-        CFBundleDisplayName: SCANOVA
+        CFBundleDisplayName: PAXDOC
         CFBundleName: Scanova
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
@@ -52,10 +52,10 @@ targets:
         # prompt is understandable in either language. Replace with localized
         # InfoPlist.strings in the implementation step if per-language prompts
         # are preferred.
-        NSCameraUsageDescription: "يستخدم SCANOVA الكاميرا لمسح المستندات وتحويلها إلى PDF على جهازك. SCANOVA uses the camera to scan documents into PDFs on your device."
-        NSPhotoLibraryUsageDescription: "يستخدم SCANOVA مكتبة الصور لاستيراد الصور التي تختارها وتحويلها إلى PDF. SCANOVA uses your photo library to import images you select and convert them to PDF."
-        NSPhotoLibraryAddUsageDescription: "يستخدم SCANOVA مكتبة الصور لحفظ صور الصفحات التي تصدّرها. SCANOVA uses your photo library to save page images you export."
-        NSFaceIDUsageDescription: "يستخدم SCANOVA Face ID لقفل التطبيق وحماية مستنداتك. SCANOVA uses Face ID to lock the app and protect your documents."
+        NSCameraUsageDescription: "يستخدم PAXDOC الكاميرا لمسح المستندات وتحويلها إلى PDF على جهازك. PAXDOC uses the camera to scan documents into PDFs on your device."
+        NSPhotoLibraryUsageDescription: "يستخدم PAXDOC مكتبة الصور لاستيراد الصور التي تختارها وتحويلها إلى PDF. PAXDOC uses your photo library to import images you select and convert them to PDF."
+        NSPhotoLibraryAddUsageDescription: "يستخدم PAXDOC مكتبة الصور لحفظ صور الصفحات التي تصدّرها. PAXDOC uses your photo library to save page images you export."
+        NSFaceIDUsageDescription: "يستخدم PAXDOC Face ID لقفل التطبيق وحماية مستنداتك. PAXDOC uses Face ID to lock the app and protect your documents."
         # Notifications: iOS has no Info.plist usage-description key for
         # notifications. Authorization is requested at runtime via
         # UNUserNotificationCenter, preceded by in-app Arabic/English

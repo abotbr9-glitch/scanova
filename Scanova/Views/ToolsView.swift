@@ -775,7 +775,7 @@ struct InvoiceView: View {
                 lines.append("- \(item.name) — \(itemDetail(item))")
             }
         }
-        lines += ["", l.s("أُرسلت من تطبيق SCANOVA", "Sent from SCANOVA")]
+        lines += ["", l.s("أُرسلت من تطبيق PAXDOC", "Sent from PAXDOC")]
         return lines.joined(separator: "\n")
     }
     private func pageTitle(_ section: InvoicePageSection) -> String {

@@ -85,8 +85,8 @@ struct SettingsView: View {
     private var planName: String {
         switch subscriptions.tier {
         case .free: return l.s("الخطة المجانية", "Free Plan")
-        case .plus: return "SCANOVA Plus"
-        case .pro: return "SCANOVA Pro"
+        case .plus: return "PAXDOC Plus"
+        case .pro: return "PAXDOC Pro"
         }
     }
 }
@@ -102,7 +102,7 @@ struct PaywallView: View {
                 VStack(spacing: 18) {
                     Image(systemName: "crown.fill").font(.system(size: 48))
                         .foregroundStyle(Theme.warning)
-                    Text("SCANOVA Plus / Pro").font(.title.bold())
+                    Text("PAXDOC Plus / Pro").font(.title.bold())
                     featureList
                     if subscriptions.products.isEmpty {
                         ProgressView(l.s("جارٍ تحميل الأسعار من App Store…",
@@ -177,7 +177,7 @@ struct LegalView: View {
     }
     private var privacyText: String {
         l.s("""
-        سياسة خصوصية SCANOVA
+        سياسة خصوصية PAXDOC
 
         • يعمل التطبيق بالكامل على جهازك. لا حساب، ولا خادم، ولا رفع تلقائي لملفاتك.
         • المستندات والصور والنصوص المستخرجة تُحفظ داخل مساحة التطبيق الخاصة على جهازك.
@@ -189,7 +189,7 @@ struct LegalView: View {
         • حذف المستند من سلة المحذوفات نهائياً يزيله من الجهاز.
         • لا ندّعي حماية مطلقة؛ حماية جهازك برمز وبصمة مسؤوليتك أيضاً.
         """, """
-        SCANOVA Privacy Policy
+        PAXDOC Privacy Policy
 
         • The app works entirely on your device. No account, no server, no automatic upload of your files.
         • Documents, images and extracted text are stored in the app's private space on your device.
@@ -204,7 +204,7 @@ struct LegalView: View {
     }
     private var termsText: String {
         l.s("""
-        شروط استخدام SCANOVA
+        شروط استخدام PAXDOC
 
         • التطبيق أداة لمسح وإدارة مستنداتك الشخصية والعملية على جهازك.
         • أنت مسؤول عن مشروعية المستندات التي تمسحها وتشاركها.
@@ -214,7 +214,7 @@ struct LegalView: View {
         • لا تُحذف ملفاتك عند انتهاء الاشتراك؛ تبقى المزايا المجانية متاحة.
         • يُقدَّم التطبيق كما هو دون ضمان ملاءمته لغرض قانوني محدد.
         """, """
-        SCANOVA Terms of Use
+        PAXDOC Terms of Use
 
         • The app is a tool to scan and manage your personal and work documents on your device.
         • You are responsible for the legality of documents you scan and share.
@@ -245,7 +245,7 @@ struct HelpView: View {
             }
             Section(l.s("الدعم", "Support")) {
                 Link(l.s("مراسلة الدعم", "Email Support"),
-                     destination: URL(string: "mailto:abotbr9@gmail.com?subject=SCANOVA")!)
+                     destination: URL(string: "mailto:abotbr9@gmail.com?subject=PAXDOC")!)
             }
         }.navigationTitle(l.s("المساعدة والدعم", "Help & Support"))
     }
