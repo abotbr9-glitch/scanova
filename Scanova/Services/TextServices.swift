@@ -95,6 +95,67 @@ enum OCRService {
         }
     }
 
+    /// Rebuild visual rows from OCR segments. A two-column invoice
+    /// (label column + value column, Arabic label right / value left or
+    /// English label left / value right) comes back from Vision as
+    /// separate observations; sorting by Y alone interleaves them as
+    /// value/label/value/label and nothing pairs up. Segments whose
+    /// vertical bands overlap are one row: a known invoice label leads
+    /// its row as "Label: value", Arabic rows read right-to-left,
+    /// other rows left-to-right, multi-cell rows join with " | " so
+    /// the item-table parser sees name | qty | unit | amount.
+    static func rowTexts(from segments: [(text: String, rect: CGRect)]) -> [String] {
+        let clean = segments
+            .map { (text: $0.text.trimmingCharacters(in: .whitespaces), rect: $0.rect) }
+            .filter { !$0.text.isEmpty }
+            .sorted { $0.rect.midY < $1.rect.midY }
+        var rows: [[(text: String, rect: CGRect)]] = []
+        for seg in clean {
+            if var last = rows.last,
+               let band = last.map(\.rect).reduce(nil, { (acc: CGRect?, r) in
+                   acc.map { $0.union(r) } ?? r }),
+               abs(seg.rect.midY - band.midY)
+                   < max(seg.rect.height, band.height) * 0.6 {
+                last.append(seg); rows[rows.count - 1] = last
+            } else {
+                rows.append([seg])
+            }
+        }
+        var out: [String] = []
+        for row in rows {
+            // An invoice title sharing the header band with the shop
+            // name ("ALNOOR STORE    TAX INVOICE") stays its own line,
+            // so the shop name remains findable as the seller.
+            let titles = row.filter { InvoiceExtractor.isInvoiceTitle($0.text) }
+            let rest = row.filter { !InvoiceExtractor.isInvoiceTitle($0.text) }
+            if !titles.isEmpty, !rest.isEmpty {
+                out += titles.map(\.text)
+                out += rowTexts(from: rest)
+                continue
+            }
+            if row.count == 1 { out.append(row[0].text); continue }
+            if let label = row.first(where: {
+                InvoiceExtractor.isKnownLabelOnly($0.text) }) {
+                let values = row.filter { $0.text != label.text || $0.rect != label.rect }
+                    .sorted { $0.rect.minX < $1.rect.minX }
+                    .map(\.text).joined(separator: " ")
+                let name = label.text.trimmingCharacters(
+                    in: CharacterSet(charactersIn: ":： "))
+                out.append("\(name): \(values)")
+                continue
+            }
+            let arabic = row.contains {
+                $0.text.range(of: "[\u0600-\u06FF]",
+                              options: .regularExpression) != nil }
+            let ordered = row.sorted {
+                arabic ? $0.rect.minX > $1.rect.minX
+                       : $0.rect.minX < $1.rect.minX }
+            out.append(ordered.map(\.text)
+                .joined(separator: row.count >= 3 ? " | " : " "))
+        }
+        return out
+    }
+
     /// Tight rectangle covering only `value` inside a recognized
     /// line — never the whole line. Vision's substring box is used
     /// only when it is plausibly the size of the value: from a
@@ -1041,7 +1102,7 @@ enum InvoiceExtractor {
                     "البائع", "المتجر", "المحل", "الشركة", "المورد", "اسم الشركة", "اسم المتجر"]),
         ("vatNumber", ["vat number", "vat no", "vat registration", "tax number", "tax id",
                        "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "رقم التسجيل الضريبي"]),
-        ("crNumber", ["commercial registration", "cr number", "cr no", "registration number",
+        ("crNumber", ["commercial registration", "cr number", "cr no", "cr", "registration number",
                       "السجل التجاري", "رقم السجل التجاري", "سجل تجاري"]),
         ("client", ["client", "customer", "buyer", "billed to", "bill to",
                     "العميل", "المشتري", "اسم العميل", "المستلم"]),
@@ -1067,6 +1128,7 @@ enum InvoiceExtractor {
                    "الجوال", "الهاتف", "رقم الجوال", "رقم الهاتف", "للتواصل"]),
         ("email", ["email", "e-mail", "البريد الإلكتروني", "البريد", "الإيميل"]),
         ("address", ["address", "العنوان"]),
+        ("city", ["city", "المدينة", "مدينة"]),
         ("name", ["name", "الاسم"]),
         ("idNumber", ["national id", "saudi id", "id number", "identity",
                       "رقم الهوية", "الهوية", "رقم الإقامة"]),
@@ -1083,7 +1145,7 @@ enum InvoiceExtractor {
         "seller", "vatNumber", "crNumber", "client", "clientVat",
         "invoiceNumber", "date", "dueDate", "subtotal", "discount",
         "taxRate", "tax", "total", "paid", "remaining", "currency",
-        "paymentMethod", "bank", "iban", "account", "phone", "email", "address",
+        "paymentMethod", "bank", "iban", "account", "phone", "email", "address", "city",
     ]
 
     private static func canonicalKey(forLabel label: String) -> String? {
@@ -1108,6 +1170,63 @@ enum InvoiceExtractor {
         return best?.key
     }
 
+    /// Exact-match canonical key (no prefix): "TAX INVOICE" must not
+    /// become the tax label, and "Invoice" alone is a title, not a field.
+    private static func exactKey(forLabel label: String) -> String? {
+        let n = TextNormalizer.normalize(label)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .#:："))
+        for (key, labels) in labelKeys {
+            for candidate in labels
+            where TextNormalizer.normalize(candidate) == n {
+                return key
+            }
+        }
+        return nil
+    }
+
+    /// A line that is only a known field label ("Invoice No:",
+    /// "رقم الفاتورة:") with its value in the neighbouring column/line.
+    static func isKnownLabelOnly(_ line: String) -> Bool {
+        labelOnlyKey(line) != nil
+    }
+
+    private static func labelOnlyKey(_ line: String) -> String? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        // "Label: value" on one line is a field, not a label alone.
+        if let colon = t.firstIndex(where: { $0 == ":" || $0 == "：" }),
+           !t[t.index(after: colon)...]
+               .trimmingCharacters(in: .whitespaces).isEmpty {
+            return nil
+        }
+        if isInvoiceTitle(t) { return nil }
+        if let key = exactKey(forLabel: t) { return key }
+        // "VAT 15%:" / "Total (SAR):" — an explicit colon makes a
+        // prefix-matched label safe ("TAX INVOICE" has no colon).
+        if t.hasSuffix(":") || t.hasSuffix("：") {
+            return canonicalKey(forLabel: t)
+        }
+        return nil
+    }
+
+    static func isInvoiceTitle(_ line: String) -> Bool {
+        let n = TextNormalizer.normalize(line)
+        return n == "tax invoice" || n == "invoice"
+            || n == "فاتوره ضريبيه" || n == "فاتوره" || n == "الفاتوره"
+    }
+
+    /// Item-table header cells, alone or joined: never items or fields.
+    private static func isTableHeader(_ line: String) -> Bool {
+        let n = TextNormalizer.normalize(line)
+        let words: Set<String> = ["item", "qty", "quantity", "unit",
+            "unit price", "amount", "description", "الصنف", "الكميه",
+            "سعر الوحده", "المبلغ", "البيان", "الوصف"]
+        if words.contains(n) { return true }
+        let cells = n.components(separatedBy: "|")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        return cells.count >= 3
+            && cells.filter { words.contains($0) }.count >= 3
+    }
+
     /// Arabic-Indic digits and separators -> Western, for amount parsing.
     private static func westernDigits(_ s: String) -> String {
         var out = ""
@@ -1117,6 +1236,10 @@ enum InvoiceExtractor {
             case "٣": out += "3"; case "٤": out += "4"; case "٥": out += "5"
             case "٦": out += "6"; case "٧": out += "7"; case "٨": out += "8"
             case "٩": out += "9"; case "٬": out += ","; case "٫": out += "."
+            case "۰": out += "0"; case "۱": out += "1"; case "۲": out += "2"
+            case "۳": out += "3"; case "۴": out += "4"; case "۵": out += "5"
+            case "۶": out += "6"; case "۷": out += "7"; case "۸": out += "8"
+            case "۹": out += "9"
             default: out.append(ch)
             }
         }
@@ -1272,6 +1395,23 @@ enum InvoiceExtractor {
                                    raw: line)
             }
         }
+        // Table row flattened to one line: "Laptop Pro 14 2 3000.00
+        // 6000.00" (name qty unit amount) or "Mouse 150.00 300.00".
+        let trail3 = #"^(.+?)\s+(\d+(?:\.\d+)?)\s+("# + money + #")\s+("# + money + #")\s*(?:SAR|SR|ريال|\$|€)?$"#
+        if let re = try? NSRegularExpression(pattern: trail3),
+           let m = re.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)),
+           m.numberOfRanges > 4 {
+            func g(_ i: Int) -> String {
+                (text as NSString).substring(with: m.range(at: i))
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            if g(1).range(of: #"[A-Za-z\u0600-\u06FF]"#,
+                          options: .regularExpression) != nil,
+               canonicalKey(forLabel: g(1)) == nil {
+                return InvoiceItem(name: g(1), quantity: g(2),
+                                   unitPrice: g(3), amount: g(4), raw: line)
+            }
+        }
         // Plain priced line ending in an amount (not a labelled field).
         if field(from: line) == nil,
            let re = try? NSRegularExpression(pattern: #"^(.+?)\s+("# + money + #")\s*(?:SAR|SR|ريال|\$|€)?$"#),
@@ -1294,9 +1434,39 @@ enum InvoiceExtractor {
         let pages = splitPages(text)
         data.sections = pages.map { page in
             var section = InvoicePageSection(pageNumber: page.number, title: page.title)
-            for line in page.lines {
-                if let f = field(from: line) { section.fields.append(f) }
-                else { section.lines.append(line) }
+            // Two-column layouts (PDF text layer or OCR without row
+            // grouping) deliver label and value as neighbouring lines,
+            // in either order: English value-after-label, Arabic
+            // value-before-label, OCR value-then-label. Pair them so
+            // every value sits with its own name in one row.
+            var i = 0
+            while i < page.lines.count {
+                let line = page.lines[i]
+                let next = i + 1 < page.lines.count ? page.lines[i + 1] : nil
+                if isTableHeader(line) { i += 1; continue }
+                if let f = field(from: line) {
+                    section.fields.append(f); i += 1; continue
+                }
+                if let key = labelOnlyKey(line), let next,
+                   labelOnlyKey(next) == nil, !isTableHeader(next),
+                   field(from: next) == nil {
+                    section.fields.append(InvoiceField(
+                        key: key,
+                        label: line.trimmingCharacters(
+                            in: CharacterSet(charactersIn: ":： ")),
+                        value: next))
+                    i += 2; continue
+                }
+                if let next, let key = labelOnlyKey(next),
+                   !isInvoiceTitle(line) {
+                    section.fields.append(InvoiceField(
+                        key: key,
+                        label: next.trimmingCharacters(
+                            in: CharacterSet(charactersIn: ":： ")),
+                        value: line))
+                    i += 2; continue
+                }
+                section.lines.append(line); i += 1
             }
             return section
         }
@@ -1340,8 +1510,33 @@ enum InvoiceExtractor {
         // Items only from invoice pages' unlabelled lines.
         let skipKeys: Set<String> = ["total", "tax", "subtotal", "discount", "paid", "remaining"]
         for section in scoped {
-            for line in section.lines {
+            var li = 0
+            while li < section.lines.count {
+                let line = section.lines[li]
+                // Item table delivered cell-by-cell (name / qty / unit
+                // / amount on separate lines) rebuilds into one row.
+                if li + 3 < section.lines.count,
+                   line.range(of: #"[A-Za-z\u0600-\u06FF]"#,
+                              options: .regularExpression) != nil,
+                   canonicalKey(forLabel: line) == nil,
+                   item(from: line) == nil {
+                    let qty = westernDigits(section.lines[li + 1])
+                    let unit = westernDigits(section.lines[li + 2])
+                    let amt = westernDigits(section.lines[li + 3])
+                    let money = #"^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$|^\d+\.\d{1,2}$"#
+                    if qty.range(of: #"^\d+(?:\.\d+)?$"#,
+                                 options: .regularExpression) != nil,
+                       unit.range(of: money, options: .regularExpression) != nil,
+                       amt.range(of: money, options: .regularExpression) != nil {
+                        data.itemRows.append(InvoiceItem(
+                            name: line, quantity: qty, unitPrice: unit,
+                            amount: amt,
+                            raw: "\(line) | \(qty) | \(unit) | \(amt)"))
+                        li += 4; continue
+                    }
+                }
                 if let row = item(from: line) { data.itemRows.append(row) }
+                li += 1
             }
             // Priced labelled lines that are not money-summary fields
             // (e.g. "Laptops: 45000.00") are items too.

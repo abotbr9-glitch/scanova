@@ -684,7 +684,7 @@ struct InvoiceView: View {
                         if pages.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
                             text = pages.joined(separator: "\u{000C}")
                         } else {
-                            text = await PDFService.ocrPageTexts(of: raw)
+                            text = await PDFService.ocrPageTexts(of: raw, groupedRows: true)
                                 .joined(separator: "\u{000C}")
                         }
                     }
@@ -740,6 +740,7 @@ struct InvoiceView: View {
         case "phone": return l.s("الجوال", "Phone")
         case "email": return l.s("البريد الإلكتروني", "Email")
         case "address": return l.s("العنوان", "Address")
+        case "city": return l.s("المدينة", "City")
         case "name": return l.s("الاسم", "Name")
         case "idNumber": return l.s("رقم الهوية", "ID Number")
         case "passport": return l.s("رقم الجواز", "Passport")

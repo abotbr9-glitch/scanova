@@ -1005,15 +1005,25 @@ enum PDFService {
     }
 
     /// OCR text per page, in order (invoice extraction keeps pages apart).
-    static func ocrPageTexts(of data: Data) async -> [String] {
+    /// `groupedRows` rebuilds visual rows (label column + value
+    /// column on one line) for invoice extraction; the default keeps
+    /// the plain top-to-bottom order other callers already rely on.
+    static func ocrPageTexts(of data: Data,
+                             groupedRows: Bool = false) async -> [String] {
         var pages: [String] = []
         for i in 0..<pageCount(of: data) {
             guard let image = autoreleasepool(invoking: {
                 pageImage(from: data, at: i, maxDimension: 1600) })
             else { pages.append(""); continue }
             let lines = await OCRService.recognizeLines(image: image)
-            pages.append(lines.sorted { $0.rect.minY < $1.rect.minY }
-                .map(\.text).joined(separator: "\n"))
+            if groupedRows {
+                pages.append(OCRService.rowTexts(
+                    from: lines.map { (text: $0.text, rect: $0.rect) })
+                    .joined(separator: "\n"))
+            } else {
+                pages.append(lines.sorted { $0.rect.minY < $1.rect.minY }
+                    .map(\.text).joined(separator: "\n"))
+            }
         }
         return pages
     }

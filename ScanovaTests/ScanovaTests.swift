@@ -368,6 +368,196 @@ final class InvoiceExtractorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(edge.minY, 0)
     }
 
+    /// The user's invoice-real.png as OCR actually delivered it:
+    /// two columns interleaved value/label/value/label. Every value
+    /// must pair with its own label and the summary must be complete.
+    func testColumnOCRInvoicePairsLabelAndValue() {
+        let text = """
+        IBAN: SA4420000009876543210987
+        TAX INVOICE
+        ALNOOR STORE
+        INV-2026-7777
+        Invoice No:
+        25/12/2026 14:30
+        Date:
+        300987654300003
+        VAT No:
+        1010987654
+        CR:
+        Mohammed Test
+        Customer:
+        0509876543
+        Phone:
+        Riyadh
+        City:
+        Item
+        Qty
+        Unit
+        Amount
+        Laptop Pro 14
+        2
+        3000.00
+        6000.00
+        Mouse Wireless
+        2
+        150.00
+        300.00
+        Bag
+        1
+        200.00
+        200.00
+        6500.00
+        Subtotal:
+        500.00
+        Discount:
+        900.00
+        VAT 15%:
+        6900.00 SAR
+        TOTAL:
+        4000.00
+        Paid:
+        2900.00
+        Remaining:
+        """
+        let data = InvoiceExtractor.extract(from: text)
+        let byKey = Dictionary(uniqueKeysWithValues: data.summary.compactMap {
+            f in f.key.map { ($0, f.value) } })
+        XCTAssertEqual(data.storeName, "ALNOOR STORE")
+        XCTAssertEqual(byKey["invoiceNumber"], "INV-2026-7777")
+        XCTAssertEqual(byKey["date"], "25/12/2026 14:30")
+        XCTAssertEqual(byKey["vatNumber"], "300987654300003")
+        XCTAssertEqual(byKey["crNumber"], "1010987654")
+        XCTAssertEqual(byKey["client"], "Mohammed Test")
+        XCTAssertEqual(byKey["phone"], "0509876543")
+        XCTAssertEqual(byKey["city"], "Riyadh")
+        XCTAssertEqual(byKey["subtotal"], "6500.00")
+        XCTAssertEqual(byKey["discount"], "500.00")
+        XCTAssertEqual(byKey["tax"], "900.00")
+        XCTAssertEqual(byKey["total"], "6900.00 SAR")
+        XCTAssertEqual(byKey["paid"], "4000.00")
+        XCTAssertEqual(byKey["remaining"], "2900.00")
+        XCTAssertEqual(byKey["iban"], "SA4420000009876543210987")
+        XCTAssertEqual(data.total ?? -1, 6900, accuracy: 0.001)
+        XCTAssertEqual(data.tax ?? -1, 900, accuracy: 0.001)
+        // No orphan label or value lines left in the page section.
+        XCTAssertFalse(data.sections[0].lines.contains("Invoice No:"))
+        XCTAssertFalse(data.sections[0].lines.contains("INV-2026-7777"))
+        XCTAssertEqual(data.itemRows.count, 3)
+        XCTAssertEqual(data.itemRows.first?.name, "Laptop Pro 14")
+        XCTAssertEqual(data.itemRows.first?.quantity, "2")
+        XCTAssertEqual(data.itemRows.first?.unitPrice, "3000.00")
+        XCTAssertEqual(data.itemRows.first?.amount, "6000.00")
+        XCTAssertEqual(data.itemRows.last?.name, "Bag")
+        XCTAssertEqual(data.itemRows.last?.amount, "200.00")
+    }
+
+    /// Arabic two-column invoice, value column left of the label
+    /// column, Arabic-Indic amounts: same pairing, RTL order.
+    func testArabicColumnInvoicePairsLabelAndValue() {
+        let text = """
+        فاتورة ضريبية
+        متجر النور
+        INV-2026-7777
+        رقم الفاتورة:
+        ٢٥/١٢/٢٠٢٦
+        التاريخ:
+        محمد التجريبي
+        العميل:
+        ٠٥٠٩٨٧٦٥٤٣
+        الجوال:
+        الرياض
+        المدينة:
+        ٦٥٠٠٫٠٠
+        المجموع الفرعي:
+        ٩٠٠٫٠٠
+        الضريبة:
+        ٦٩٠٠٫٠٠ ريال
+        الإجمالي:
+        ٤٠٠٠٫٠٠
+        المدفوع:
+        ٢٩٠٠٫٠٠
+        المتبقي:
+        """
+        let data = InvoiceExtractor.extract(from: text)
+        let byKey = Dictionary(uniqueKeysWithValues: data.summary.compactMap {
+            f in f.key.map { ($0, f.value) } })
+        XCTAssertEqual(data.storeName, "متجر النور")
+        XCTAssertEqual(byKey["invoiceNumber"], "INV-2026-7777")
+        XCTAssertEqual(byKey["client"], "محمد التجريبي")
+        XCTAssertEqual(byKey["city"], "الرياض")
+        XCTAssertEqual(data.total ?? -1, 6900, accuracy: 0.001)
+        XCTAssertEqual(data.tax ?? -1, 900, accuracy: 0.001)
+        XCTAssertNotNil(byKey["paid"])
+        XCTAssertNotNil(byKey["remaining"])
+        XCTAssertNotNil(byKey["subtotal"])
+    }
+
+    /// Geometric rows from OCR segments at invoice-real.png layout:
+    /// header band, label/value columns, item table cells.
+    func testRowGroupingRebuildsInvoiceRows() {
+        func seg(_ t: String, _ x: CGFloat, _ y: CGFloat,
+                  _ w: CGFloat = 0.2) -> (text: String, rect: CGRect) {
+            (t, CGRect(x: x, y: y, width: w, height: 0.02))
+        }
+        let rows = OCRService.rowTexts(from: [
+            seg("ALNOOR STORE", 0.04, 0.03, 0.3),
+            seg("TAX INVOICE", 0.69, 0.032, 0.25),
+            seg("Invoice No:", 0.04, 0.11),
+            seg("INV-2026-7777", 0.39, 0.108, 0.25),
+            seg("Item", 0.05, 0.30), seg("Qty", 0.48, 0.30, 0.08),
+            seg("Unit", 0.60, 0.30, 0.1), seg("Amount", 0.78, 0.30, 0.15),
+            seg("Laptop Pro 14", 0.05, 0.35, 0.3),
+            seg("2", 0.49, 0.35, 0.03),
+            seg("3000.00", 0.60, 0.35, 0.13),
+            seg("6000.00", 0.78, 0.35, 0.13),
+            seg("TOTAL:", 0.53, 0.60, 0.12),
+            seg("6900.00 SAR", 0.78, 0.598, 0.18),
+            // Arabic row: label right, value left.
+            seg("رقم الفاتورة:", 0.70, 0.70, 0.25),
+            seg("INV-88", 0.10, 0.698, 0.15),
+            seg("لابتوب", 0.75, 0.76, 0.2),
+            seg("2", 0.55, 0.76, 0.03),
+            seg("2000.00", 0.32, 0.76, 0.13),
+            seg("4000.00", 0.08, 0.76, 0.13),
+        ])
+        XCTAssertTrue(rows.contains("ALNOOR STORE"))
+        XCTAssertTrue(rows.contains("TAX INVOICE"))
+        XCTAssertTrue(rows.contains("Invoice No: INV-2026-7777"))
+        XCTAssertTrue(rows.contains("Laptop Pro 14 | 2 | 3000.00 | 6000.00"))
+        XCTAssertTrue(rows.contains("TOTAL: 6900.00 SAR"))
+        XCTAssertTrue(rows.contains("رقم الفاتورة: INV-88"))
+        XCTAssertTrue(rows.contains("لابتوب | 2 | 2000.00 | 4000.00"))
+        let data = InvoiceExtractor.extract(from: rows.joined(separator: "\n"))
+        XCTAssertEqual(data.storeName, "ALNOOR STORE")
+        XCTAssertEqual(data.invoiceNumber, "INV-2026-7777")
+        XCTAssertEqual(data.total ?? -1, 6900, accuracy: 0.001)
+        XCTAssertEqual(data.itemRows.count, 2)
+        XCTAssertEqual(data.itemRows.first?.name, "Laptop Pro 14")
+        XCTAssertEqual(data.itemRows.first?.quantity, "2")
+        XCTAssertEqual(data.itemRows.first?.unitPrice, "3000.00")
+        XCTAssertEqual(data.itemRows.first?.amount, "6000.00")
+        XCTAssertEqual(data.itemRows.last?.name, "لابتوب")
+        XCTAssertEqual(data.itemRows.last?.amount, "4000.00")
+    }
+
+    /// Flattened table rows from a PDF text layer.
+    func testFlattenedItemRows() {
+        let text = """
+        TAX INVOICE
+        ALNOOR STORE
+        Invoice No: INV-1
+        Laptop Pro 14 2 3000.00 6000.00
+        Mouse Wireless 2 150.00 300.00
+        Total: 6300.00
+        """
+        let data = InvoiceExtractor.extract(from: text)
+        XCTAssertEqual(data.itemRows.count, 2)
+        XCTAssertEqual(data.itemRows.first?.name, "Laptop Pro 14")
+        XCTAssertEqual(data.itemRows.first?.quantity, "2")
+        XCTAssertEqual(data.itemRows.first?.unitPrice, "3000.00")
+        XCTAssertEqual(data.itemRows.first?.amount, "6000.00")
+    }
+
     func testTextWithoutInvoiceDataHasNoTotal() {
         let data = InvoiceExtractor.extract(from: "Just a short note with no numbers.")
         XCTAssertNil(data.total)
