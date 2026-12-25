@@ -7,9 +7,10 @@ final class DocumentStore: ObservableObject {
     @Published var folders: [DocFolder] = []
     @Published var signatures: [SignatureItem] = []
     @Published var reminders: [ReminderItem] = []
-    /// Optional iCloud backup (user's own container; off by default,
-    /// explained prominently before the user decides).
-    @Published var icloudEnabled = UserDefaults.standard.bool(forKey: ICloudBackup.enabledKey)
+    /// iCloud backup (user's own container) is ON by default so files
+    /// return after delete/reinstall with no action needed. Only an
+    /// explicit OFF in Settings (stored value) disables it.
+    @Published var icloudEnabled = UserDefaults.standard.object(forKey: ICloudBackup.enabledKey) as? Bool ?? true
     @Published var icloudStatus: ICloudStatus = .off
     @Published var hasCloudBackup = false
     private var deletedIDs: [UUID] = []
@@ -55,7 +56,6 @@ final class DocumentStore: ObservableObject {
     func setICloudEnabled(_ on: Bool) {
         icloudEnabled = on
         UserDefaults.standard.set(on, forKey: ICloudBackup.enabledKey)
-        UserDefaults.standard.set(true, forKey: ICloudBackup.choiceMadeKey)
         if on { syncICloudNow() } else { icloudStatus = .off }
     }
 

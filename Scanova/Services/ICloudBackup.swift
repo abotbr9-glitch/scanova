@@ -18,10 +18,6 @@ enum ICloudStatus: Equatable {
 enum ICloudBackup {
     static let containerID = "iCloud.com.sultan509.scanova"
     static let enabledKey = "scanova.icloudBackup"
-    static let noticeShownKey = "scanova.icloudNoticeShown"
-    /// Set only when the user explicitly chose ON or OFF on the
-    /// first, unmissable choice screen. No skip path sets it.
-    static let choiceMadeKey = "scanova.icloudChoiceMade"
 
     /// The backup folder inside the user's iCloud container, or nil when
     /// iCloud is unavailable (signed out, disabled, or no entitlement).

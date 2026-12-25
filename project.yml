@@ -47,6 +47,11 @@ targets:
           - ar
           - en
         ITSAppUsesNonExemptEncryption: false
+        NSUbiquitousContainers:
+          iCloud.com.sultan509.scanova:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: PAXDOC
+            NSUbiquitousContainerSupportedFolderLevels: Any
         UILaunchStoryboardName: ""
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

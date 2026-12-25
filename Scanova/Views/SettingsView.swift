@@ -114,8 +114,8 @@ struct ICloudBackupCard: View {
                     Text(l.s("النسخ الاحتياطي في iCloud الخاص بك",
                              "Backup to your own iCloud"))
                         .font(.headline)
-                    Text(l.s("اختياري — بدون خادم منّا، النسخة في حسابك أنت",
-                             "Optional — no server of ours; the copy is in your account"))
+                    Text(l.s("يعمل تلقائياً — بدون خادم منّا، النسخة في حسابك أنت، وأطفئه هنا إن أردت",
+                             "Automatic — no server of ours; the copy is in your account. Turn it off here if you wish"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -295,7 +295,7 @@ struct LegalView: View {
         سياسة خصوصية PAXDOC
 
         • يعمل التطبيق على جهازك. لا حساب عندنا، ولا خادم منّا، ولا نستلم ملفاتك أبداً.
-        • النسخ الاحتياطي في iCloud اختياري وبقرارك: إذا فعّلته تُنسخ مستنداتك إلى iCloud الخاص بك أنت حتى ترجع بعد حذف التطبيق وإعادة تثبيته، وإذا لم تفعّله تبقى داخل التطبيق فقط وتُحذف بحذفه.
+        • النسخ الاحتياطي في iCloud يعمل تلقائياً: تُنسخ مستنداتك إلى iCloud الخاص بك أنت حتى ترجع بعد حذف التطبيق وإعادة تثبيته، ويمكنك إطفاؤه من الإعدادات فتبقى داخل التطبيق فقط وتُحذف بحذفه.
         • المستندات والصور والنصوص المستخرجة تُحفظ داخل مساحة التطبيق الخاصة على جهازك.
         • المسح ومعالجة الصور وOCR تتم محلياً باستخدام مكتبات Apple على الجهاز.
         • لا نجمع محتويات مستنداتك ولا نستخدمها للإعلانات أو التحليلات.
@@ -308,7 +308,7 @@ struct LegalView: View {
         PAXDOC Privacy Policy
 
         • The app works on your device. No account with us, no server of ours, and we never receive your files.
-        • iCloud backup is optional and your choice: if you turn it on, your documents are copied to your own iCloud so they return after deleting and reinstalling the app; if you leave it off, they stay only inside the app and are deleted with it.
+        • iCloud backup is automatic: your documents are copied to your own iCloud so they return after deleting and reinstalling the app. You can turn it off in Settings; then they stay only inside the app and are deleted with it.
         • Documents, images and extracted text are stored in the app's private space on your device.
         • Scanning, image processing and OCR run locally using Apple frameworks on-device.
         • We do not collect your document contents or use them for ads or analytics.
