@@ -249,12 +249,18 @@ struct CompressView: View {
         .sheet(isPresented: $pickDoc) {
             DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { doc in
                 guard let data = store.data(for: doc),
-                      let compressed = PDFService.compress(pdf: data, level: level) else { return }
-                store.importPDF(data: compressed, title: doc.title + l.s(" (مضغوط)", " (Compressed)"))
-                result = l.s("الحجم قبل: ", "Before: ")
-                    + ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
-                    + l.s(" — بعد: ", " — After: ")
-                    + ByteCountFormatter.string(fromByteCount: Int64(compressed.count), countStyle: .file)
+                      let outcome = PDFService.compressSmart(pdf: data, level: level) else { return }
+                let before = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+                if outcome.alreadySmall {
+                    // Never save a copy that is not smaller than the original.
+                    result = l.s("الملف صغير أصلاً (", "Already small (") + before
+                        + l.s(") — بقي كما هو دون تغيير.", ") — kept unchanged.")
+                } else {
+                    store.importPDF(data: outcome.data, title: doc.title + l.s(" (مضغوط)", " (Compressed)"))
+                    result = l.s("الحجم قبل: ", "Before: ") + before
+                        + l.s(" — بعد: ", " — After: ")
+                        + ByteCountFormatter.string(fromByteCount: Int64(outcome.data.count), countStyle: .file)
+                }
             }
         }
     }
