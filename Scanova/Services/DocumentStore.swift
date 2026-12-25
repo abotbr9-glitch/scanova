@@ -103,8 +103,14 @@ final class DocumentStore: ObservableObject {
             $0.fileSize = Int64(data.count)
             $0.modifiedAt = Date()
             let text = PDFService.extractText(from: data)
-            if !text.isEmpty { $0.ocrText = text }
+            // Never overwrite the user's edited OCR text.
+            if !text.isEmpty, $0.editedOCRText == nil { $0.ocrText = text }
         }
+    }
+
+    /// Persist the user's edited OCR text for one document (index.json).
+    func saveEditedOCRText(_ id: UUID, _ text: String) {
+        update(id) { $0.editedOCRText = text; $0.ocrText = text }
     }
 
     func update(_ id: UUID, _ mutate: (inout ScanDocument) -> Void) {
@@ -116,7 +122,11 @@ final class DocumentStore: ObservableObject {
         guard let data = data(for: doc) else { return }
         var copy = importPDF(data: data, title: doc.title + " (نسخة)", folderID: doc.folderID)
         copy.category = doc.category
-        update(copy.id) { $0.category = doc.category }
+        update(copy.id) {
+            $0.category = doc.category
+            $0.ocrText = doc.ocrText
+            $0.editedOCRText = doc.editedOCRText
+        }
     }
 
     /// Set category AND move into the matching folder, so the file actually
