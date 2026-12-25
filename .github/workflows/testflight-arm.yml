@@ -93,6 +93,7 @@ jobs:
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO \
             MARKETING_VERSION="$MARKETING_VERSION"
 
       - name: Write ExportOptions.plist
@@ -110,6 +111,8 @@ jobs:
             <string>automatic</string>
             <key>teamID</key>
             <string>${APPLE_TEAM_ID}</string>
+            <key>iCloudContainerEnvironment</key>
+            <string>Production</string>
             <key>uploadSymbols</key>
             <true/>
             <key>stripSwiftSymbols</key>
