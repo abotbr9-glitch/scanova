@@ -12,6 +12,33 @@ struct AnnotateView: View {
     @State private var pendingText = ""
     @State private var showTextEntry = false
     @State private var tapPoint: CGPoint = .zero
+    @State private var textColor: TextColorChoice = .black
+    @State private var selectedIndex: Int?
+    @State private var dragStartRect: CGRect?
+    @State private var pinchStartSize: CGFloat?
+    @State private var pinchStartRect: CGRect?
+    @State private var handleStartSize: CGFloat?
+    @State private var handleStartRect: CGRect?
+
+    /// The only text colours offered, exactly as requested.
+    enum TextColorChoice: String, CaseIterable {
+        case black, green, red
+        func title(_ l: L) -> String {
+            switch self {
+            case .black: return l.s("أسود", "Black")
+            case .green: return l.s("أخضر", "Green")
+            case .red: return l.s("أحمر", "Red")
+            }
+        }
+        var uiColor: UIColor {
+            switch self {
+            case .black: return .black
+            case .green: return .systemGreen
+            case .red: return .systemRed
+            }
+        }
+        var color: Color { Color(uiColor) }
+    }
     enum Tool: String, CaseIterable {
         case text, highlight, rectangle, arrow, note
         func title(_ l: L) -> String {
@@ -50,9 +77,34 @@ struct AnnotateView: View {
                         Label(t.title(l), systemImage: t.icon).tag(t)
                     }
                 }.pickerStyle(.segmented)
-                Text(l.s("المس الموضع على الصفحة لوضع العنصر. تُدمج العناصر في الملف عند الحفظ.",
-                         "Tap a spot on the page to place the element. Elements are flattened into the file on save."))
+                Text(tool == .text
+                     ? l.s("المس الموضع واكتب النص، ثم اسحبه بإصبعك لأي مكان، وقرّب أو بعّد إصبعين أو اسحب مقبض الزاوية لتكبيره وتصغيره.",
+                           "Tap a spot and type, then drag the text anywhere with your finger. Pinch or drag the corner handle to resize it.")
+                     : l.s("المس الموضع على الصفحة لوضع العنصر. تُدمج العناصر في الملف عند الحفظ.",
+                           "Tap a spot on the page to place the element. Elements are flattened into the file on save."))
                     .font(.caption).foregroundStyle(.secondary)
+                if tool == .text {
+                    HStack(spacing: 10) {
+                        Text(l.s("لون النص:", "Text colour:")).font(.subheadline)
+                        ForEach(TextColorChoice.allCases, id: \.self) { choice in
+                            Button { applyTextColor(choice) } label: {
+                                HStack(spacing: 6) {
+                                    Circle().fill(choice.color).frame(width: 16, height: 16)
+                                        .overlay(Circle().stroke(.gray.opacity(0.5)))
+                                    Text(choice.title(l))
+                                }
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(textColor == choice
+                                            ? Color.secondary.opacity(0.25) : Color.clear)
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(textColor == choice
+                                                          ? Color.primary : Color.gray.opacity(0.4),
+                                                          lineWidth: textColor == choice ? 2 : 1))
+                            }.buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }
+                }
                 if let image = pageImage {
                     GeometryReader { geo in
                         // Map taps/markers through the actual aspect-fit page
@@ -64,9 +116,9 @@ struct AnnotateView: View {
                             imageSize: image.size, in: geo.size)
                         ZStack {
                             Image(uiImage: image).resizable().scaledToFit()
-                            ForEach(Array(overlays.enumerated()), id: \.offset) { _, overlay in
+                            ForEach(Array(overlays.enumerated()), id: \.offset) { index, overlay in
                                 if overlay.pageIndex == pageIndex {
-                                    marker(overlay, pageRect: pageRect)
+                                    marker(overlay, index: index, pageRect: pageRect)
                                 }
                             }
                         }
@@ -88,7 +140,12 @@ struct AnnotateView: View {
                     Button { pageIndex = min(pageCount - 1, pageIndex + 1) } label: {
                         Image(systemName: "chevron.forward") }
                     Spacer()
-                    Button(l.s("تراجع", "Undo")) { _ = overlays.popLast() }
+                    Button(l.s("تراجع", "Undo")) {
+                        _ = overlays.popLast()
+                        if let selectedIndex, selectedIndex >= overlays.count {
+                            self.selectedIndex = nil
+                        }
+                    }
                         .disabled(overlays.isEmpty)
                 }
                 PrimaryButton(title: l.s("حفظ في PDF", "Save into PDF"), icon: "checkmark.circle.fill") {
@@ -102,10 +159,11 @@ struct AnnotateView: View {
                 TextField(l.s("النص", "Text"), text: $pendingText)
                 Button(l.s("وضع", "Place")) {
                     let kind: PDFService.Overlay.Kind = tool == .note
-                        ? .note(pendingText) : .text(pendingText, .systemBlue, 16)
+                        ? .note(pendingText) : .text(pendingText, textColor.uiColor, 16)
                     overlays.append(.init(pageIndex: pageIndex,
                         rect: Self.centeredRect(at: tapPoint, width: 0.4, height: 0.08),
                         kind: kind))
+                    if tool == .text { selectedIndex = overlays.count - 1 }
                     pendingText = ""
                 }
                 Button(l.s("إلغاء", "Cancel"), role: .cancel) {}
@@ -126,7 +184,37 @@ struct AnnotateView: View {
         return CGRect(x: min(max(0, tap.x - w), 1 - w),
                       y: min(max(0, tap.y), 1 - h), width: w, height: h)
     }
-    private func marker(_ overlay: PDFService.Overlay, pageRect: CGRect) -> some View {
+    /// Move a text rect by a normalized drag, clamped fully on the page.
+    static func movedRect(_ rect: CGRect, by delta: CGSize) -> CGRect {
+        CGRect(x: min(max(0, rect.minX + delta.width), max(0, 1 - rect.width)),
+               y: min(max(0, rect.minY + delta.height), max(0, 1 - rect.height)),
+               width: rect.width, height: rect.height)
+    }
+    /// Resize text: font size clamped, rect scaled with it, kept on page.
+    static func resizedText(rect: CGRect, startSize: CGFloat,
+                            factor: CGFloat) -> (rect: CGRect, size: CGFloat) {
+        let size = min(72, max(8, startSize * factor))
+        let scale = size / max(1, startSize)
+        let w = min(1, rect.width * scale), h = min(1, rect.height * scale)
+        return (CGRect(x: min(max(0, rect.minX), max(0, 1 - w)),
+                       y: min(max(0, rect.minY), max(0, 1 - h)),
+                       width: w, height: h), size)
+    }
+    private func applyTextColor(_ choice: TextColorChoice) {
+        textColor = choice
+        guard let i = selectedIndex, overlays.indices.contains(i),
+              case .text(let string, _, let size) = overlays[i].kind else { return }
+        overlays[i].kind = .text(string, choice.uiColor, size)
+    }
+    private func setText(at i: Int, rect: CGRect, size: CGFloat) {
+        guard overlays.indices.contains(i),
+              case .text(let string, let color, _) = overlays[i].kind else { return }
+        overlays[i].rect = rect
+        overlays[i].kind = .text(string, color, size)
+    }
+
+    private func marker(_ overlay: PDFService.Overlay, index: Int,
+                        pageRect: CGRect) -> some View {
         let r = CGRect(x: pageRect.minX + overlay.rect.minX * pageRect.width,
                        y: pageRect.minY + overlay.rect.minY * pageRect.height,
                        width: overlay.rect.width * pageRect.width,
@@ -137,7 +225,80 @@ struct AnnotateView: View {
             case .rectangle: Rectangle().stroke(Color.red, lineWidth: 2).frame(width: r.width, height: r.height)
             case .arrow: Image(systemName: "arrow.up.right").foregroundStyle(.red)
                 .frame(width: r.width, height: r.height, alignment: .topTrailing)
-            case .text(let s, _, _): Text(s).font(.caption).foregroundStyle(.blue)
+            case .text(let string, let color, let size):
+                // Preview size tracks the saved PDF size (A4 width = 595pt),
+                // so what the finger sees is what flattening draws.
+                let previewSize = max(8, size * pageRect.width / 595)
+                ZStack(alignment: .bottomTrailing) {
+                    Text(string)
+                        .font(.system(size: previewSize))
+                        .foregroundStyle(Color(color))
+                        .lineLimit(nil)
+                        .frame(width: r.width, height: r.height, alignment: .topLeading)
+                        .background(Color.white.opacity(0.001))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                                .foregroundStyle(selectedIndex == index
+                                                 ? Color.blue : Color.clear))
+                    if selectedIndex == index {
+                        Circle().fill(Color.blue)
+                            .frame(width: 22, height: 22)
+                            .overlay(Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white))
+                            .offset(x: 11, y: 11)
+                            .highPriorityGesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        if handleStartSize == nil {
+                                            handleStartSize = size
+                                            handleStartRect = overlay.rect
+                                        }
+                                        guard let startSize = handleStartSize,
+                                              let startRect = handleStartRect else { return }
+                                        let factor = 1 + (value.translation.width
+                                                          + value.translation.height)
+                                            / max(60, r.width)
+                                        let resized = Self.resizedText(
+                                            rect: startRect, startSize: startSize,
+                                            factor: factor)
+                                        setText(at: index, rect: resized.rect,
+                                                size: resized.size)
+                                    }
+                                    .onEnded { _ in
+                                        handleStartSize = nil; handleStartRect = nil
+                                    })
+                    }
+                }
+                .frame(width: r.width, height: r.height)
+                .contentShape(Rectangle())
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            selectedIndex = index
+                            if dragStartRect == nil { dragStartRect = overlay.rect }
+                            guard let start = dragStartRect else { return }
+                            overlays[index].rect = Self.movedRect(
+                                start,
+                                by: CGSize(width: value.translation.width / pageRect.width,
+                                           height: value.translation.height / pageRect.height))
+                        }
+                        .onEnded { _ in dragStartRect = nil })
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            selectedIndex = index
+                            if pinchStartSize == nil {
+                                pinchStartSize = size; pinchStartRect = overlay.rect
+                            }
+                            guard let startSize = pinchStartSize,
+                                  let startRect = pinchStartRect else { return }
+                            let resized = Self.resizedText(
+                                rect: startRect, startSize: startSize, factor: value)
+                            setText(at: index, rect: resized.rect, size: resized.size)
+                        }
+                        .onEnded { _ in pinchStartSize = nil; pinchStartRect = nil })
             case .note(let s): Text(s).font(.caption2).padding(4).background(Color.yellow.opacity(0.8))
             case .image, .redaction: Rectangle().fill(Color.black).frame(width: r.width, height: r.height)
             }

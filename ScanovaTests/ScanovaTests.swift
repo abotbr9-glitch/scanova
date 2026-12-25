@@ -368,6 +368,31 @@ final class InvoiceExtractorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(edge.minY, 0)
     }
 
+    func testTextAnnotationDragResizeAndColours() {
+        // Drag anywhere, clamped on the page.
+        let start = CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.08)
+        let moved = AnnotateView.movedRect(start, by: CGSize(width: 0.2, height: -0.1))
+        XCTAssertEqual(moved.minX, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(moved.minY, 0.2, accuracy: 0.0001)
+        let clamped = AnnotateView.movedRect(start, by: CGSize(width: 5, height: 5))
+        XCTAssertLessThanOrEqual(clamped.maxX, 1)
+        XCTAssertLessThanOrEqual(clamped.maxY, 1)
+        // Pinch/handle resize grows and shrinks font + rect, with limits.
+        let big = AnnotateView.resizedText(rect: start, startSize: 16, factor: 2)
+        XCTAssertEqual(big.size, 32, accuracy: 0.0001)
+        XCTAssertGreaterThan(big.rect.width, start.width)
+        let small = AnnotateView.resizedText(rect: start, startSize: 16, factor: 0.1)
+        XCTAssertEqual(small.size, 8, accuracy: 0.0001)
+        let huge = AnnotateView.resizedText(rect: start, startSize: 16, factor: 100)
+        XCTAssertEqual(huge.size, 72, accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(huge.rect.maxX, 1)
+        // Exactly the three requested colours.
+        XCTAssertEqual(AnnotateView.TextColorChoice.allCases.count, 3)
+        XCTAssertEqual(AnnotateView.TextColorChoice.black.uiColor, .black)
+        XCTAssertEqual(AnnotateView.TextColorChoice.green.uiColor, .systemGreen)
+        XCTAssertEqual(AnnotateView.TextColorChoice.red.uiColor, .systemRed)
+    }
+
     /// The user's invoice-real.png as OCR actually delivered it:
     /// two columns interleaved value/label/value/label. Every value
     /// must pair with its own label and the summary must be complete.
