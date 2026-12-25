@@ -386,6 +386,15 @@ final class InvoiceExtractorTests: XCTestCase {
         let huge = AnnotateView.resizedText(rect: start, startSize: 16, factor: 100)
         XCTAssertEqual(huge.size, 72, accuracy: 0.0001)
         XCTAssertLessThanOrEqual(huge.rect.maxX, 1)
+        // External تكبير/تصغير buttons: precise fixed steps, clamped.
+        let up = AnnotateView.steppedText(rect: start, size: 16, delta: 2)
+        XCTAssertEqual(up.size, 18, accuracy: 0.0001)
+        let down = AnnotateView.steppedText(rect: up.rect, size: up.size, delta: -2)
+        XCTAssertEqual(down.size, 16, accuracy: 0.0001)
+        XCTAssertEqual(AnnotateView.steppedText(rect: start, size: 8, delta: -2).size,
+                       8, accuracy: 0.0001)
+        XCTAssertEqual(AnnotateView.steppedText(rect: start, size: 72, delta: 2).size,
+                       72, accuracy: 0.0001)
         // Exactly the three requested colours.
         XCTAssertEqual(AnnotateView.TextColorChoice.allCases.count, 3)
         XCTAssertEqual(AnnotateView.TextColorChoice.black.uiColor, .black)
