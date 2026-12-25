@@ -1080,10 +1080,40 @@ enum PDFService {
         var quality: CGFloat { self == .light ? 0.8 : self == .medium ? 0.6 : 0.4 }
         var maxDim: CGFloat { self == .light ? 2000 : self == .medium ? 1500 : 1100 }
     }
+    struct CompressionResult {
+        let data: Data
+        /// True when no level produced a smaller file, so `data` is the
+        /// untouched original — compression must never grow a file.
+        let alreadySmall: Bool
+    }
+
+    /// Smart compression: try the chosen level first (best quality), then
+    /// stronger levels. The result is NEVER larger than the input: a small
+    /// text PDF re-rendered as JPEG pages would grow (35 KB -> 47 KB), so
+    /// when nothing beats the original, the original is kept as-is.
+    static func compressSmart(pdf: Data, level: CompressionLevel) -> CompressionResult? {
+        let levels: [CompressionLevel]
+        switch level {
+        case .light: levels = [.light, .medium, .strong]
+        case .medium: levels = [.medium, .strong]
+        case .strong: levels = [.strong]
+        }
+        var renderedAny = false
+        for candidate in levels {
+            let images = pageImages(from: pdf, maxDimension: candidate.maxDim)
+            guard !images.isEmpty else { continue }
+            renderedAny = true
+            let compressed = makePDF(images: images, quality: candidate.quality)
+            if compressed.count < pdf.count {
+                return CompressionResult(data: compressed, alreadySmall: false)
+            }
+        }
+        guard renderedAny else { return nil }
+        return CompressionResult(data: pdf, alreadySmall: true)
+    }
+
     static func compress(pdf: Data, level: CompressionLevel) -> Data? {
-        let images = pageImages(from: pdf, maxDimension: level.maxDim)
-        guard !images.isEmpty else { return nil }
-        return makePDF(images: images, quality: level.quality)
+        compressSmart(pdf: pdf, level: level)?.data
     }
 
     // MARK: Password
