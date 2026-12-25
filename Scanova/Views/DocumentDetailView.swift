@@ -170,6 +170,7 @@ struct OCRView: View {
     @State private var text = ""
     @State private var confidence: Float = 0
     @State private var working = false
+    @State private var loaded = false
     @State private var search = ""
 
     var body: some View {
@@ -195,7 +196,7 @@ struct OCRView: View {
                         Label("TXT", systemImage: "doc.text") }
                     Spacer()
                     Button(l.s("حفظ النص", "Save Text")) {
-                        store.update(documentID) { $0.ocrText = text }; dismiss()
+                        store.saveEditedOCRText(documentID, text); dismiss()
                     }.buttonStyle(.borderedProminent).tint(Theme.navyFixed)
                 }
             }.padding(16)
@@ -203,6 +204,8 @@ struct OCRView: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Button(l.s("إغلاق", "Close")) { dismiss() } } }
             .task { await load() }
+            // Edits persist even if the user closes without tapping Save.
+            .onDisappear { if loaded { store.saveEditedOCRText(documentID, text) } }
         }
     }
     private var entities: some View {
@@ -217,7 +220,10 @@ struct OCRView: View {
     }
     private func load() async {
         guard let doc = store.documents.first(where: { $0.id == documentID }) else { return }
-        if !doc.ocrText.isEmpty { text = doc.ocrText; return }
+        // Edited text first, then stored extraction; OCR runs only once.
+        if !doc.displayedOCRText.isEmpty {
+            text = doc.displayedOCRText; loaded = true; return
+        }
         working = true
         var parts: [String] = []; var conf: Float = 0
         for image in store.pageImages(for: doc) {
@@ -226,7 +232,8 @@ struct OCRView: View {
         }
         text = parts.joined(separator: "\n")
         confidence = parts.isEmpty ? 0 : conf / Float(parts.count)
-        working = false
+        working = false; loaded = true
+        if !text.isEmpty { store.update(documentID) { $0.ocrText = text } }
     }
     private func exportTXT() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("scanova-text.txt")
