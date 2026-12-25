@@ -52,16 +52,20 @@ enum ICloudBackup {
     static func detectCloudBackup(timeout: TimeInterval = 10,
                                   completion: @escaping (Bool) -> Void) {
         if hasCloudBackup() { completion(true); return }
+        // No ubiquitous container in unit tests / unsigned simulator.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            completion(false); return
+        }
         let query = NSMetadataQuery()
         query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         query.predicate = NSPredicate(format: "%K == %@",
                                       NSMetadataItemFSNameKey, "index.json")
         var finished = false
-        var observer: NSObjectProtocol?
+        var observers: [NSObjectProtocol] = []
         func finish(_ found: Bool) {
             guard !finished else { return }
             finished = true
-            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
             query.stop()
             completion(found)
         }
@@ -73,15 +77,15 @@ enum ICloudBackup {
             }
             return hasCloudBackup()
         }
-        observer = NotificationCenter.default.addObserver(
+        observers.append(NotificationCenter.default.addObserver(
             forName: .NSMetadataQueryDidUpdate, object: query, queue: .main) { _ in
             if scan() { finish(true) }
-        }
-        NotificationCenter.default.addObserver(
+        })
+        observers.append(NotificationCenter.default.addObserver(
             forName: .NSMetadataQueryDidFinishGathering, object: query,
             queue: .main) { _ in
             if scan() { finish(true) }
-        }
+        })
         query.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
             finish(scan())
