@@ -11,8 +11,8 @@ enum ICloudStatus: Equatable {
     /// lose the copy, and the UI must say so plainly.
     case pendingUpload
     case synced(Date)
-    case unavailable   // no iCloud account / container not reachable
-    case failed        // sync error; local files are untouched
+    case unavailable(String)  // precise reason, shown in the UI
+    case failed(String)       // sync error; local files are untouched
 }
 
 enum ICloudBackup {
@@ -22,13 +22,41 @@ enum ICloudBackup {
     /// The backup folder inside the user's iCloud container, or nil when
     /// iCloud is unavailable (signed out, disabled, or no entitlement).
     /// This call can block briefly; call it off the main thread.
-    static func cloudRoot() -> URL? {
-        guard FileManager.default.ubiquityIdentityToken != nil,
-              let container = FileManager.default
-                  .url(forUbiquityContainerIdentifier: containerID) else { return nil }
-        return container.appendingPathComponent("Documents", isDirectory: true)
-            .appendingPathComponent("PAXDOCBackup", isDirectory: true)
+    /// Why the container could not be reached, in plain words for the UI.
+    enum ContainerResult {
+        case ok(URL)
+        case signedOut          // no iCloud account on this device
+        case containerMissing   // signed in, but no container (entitlement/provisioning)
+        var root: URL? { if case .ok(let u) = self { return u }; return nil }
+        var reason: String {
+            switch self {
+            case .ok: return ""
+            case .signedOut: return "signed-out"
+            case .containerMissing: return "container-missing"
+            }
+        }
     }
+
+    /// Resolve the container the way global apps do: ask FileManager for
+    /// the ubiquity container directly (blocking; background queue only).
+    /// The identity token only distinguishes signed-out from a missing
+    /// container; it never gates access by itself. A freshly provisioned
+    /// container can take a few seconds to appear, so retry briefly.
+    static func resolveContainer(retries: Int = 5) -> ContainerResult {
+        for attempt in 0...retries {
+            if let container = FileManager.default
+                .url(forUbiquityContainerIdentifier: containerID) {
+                return .ok(container
+                    .appendingPathComponent("Documents", isDirectory: true)
+                    .appendingPathComponent("PAXDOCBackup", isDirectory: true))
+            }
+            if attempt < retries { Thread.sleep(forTimeInterval: 1) }
+        }
+        return FileManager.default.ubiquityIdentityToken == nil
+            ? .signedOut : .containerMissing
+    }
+
+    static func cloudRoot() -> URL? { resolveContainer(retries: 0).root }
 
     static func hasCloudBackup() -> Bool {
         guard let root = cloudRoot() else { return false }
