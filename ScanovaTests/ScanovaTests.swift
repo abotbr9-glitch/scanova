@@ -562,6 +562,36 @@ final class InvoiceExtractorTests: XCTestCase {
         let data = InvoiceExtractor.extract(from: "Just a short note with no numbers.")
         XCTAssertNil(data.total)
     }
+
+    @MainActor
+    func testSavedInvoicePersistsReopensAndIsSearchable() {
+        let store = DocumentStore()
+        let pdf = PDFService.makePDF(text: "invoice", title: "inv-save-test")
+        let doc = store.importPDF(data: pdf, title: "inv-save-test")
+        defer { store.deletePermanently([doc.id]) }
+        let data = InvoiceExtractor.extract(from: """
+        ALNOOR STORE
+        Invoice No: INV-2026-7777
+        Total: 6900.00
+        """)
+        XCTAssertTrue(store.saveInvoice(data, for: doc.id))
+        // Reopen from disk: saved fields come back exactly.
+        let reopened = DocumentStore()
+        let again = reopened.documents.first { $0.id == doc.id }
+        XCTAssertEqual(again?.savedInvoice, data)
+        XCTAssertEqual(again?.savedInvoice?.invoiceNumber, "INV-2026-7777")
+        // Searchable by invoice number and amount.
+        XCTAssertTrue(reopened.search("INV-2026-7777").contains { $0.id == doc.id })
+        XCTAssertTrue(reopened.search("6900").contains { $0.id == doc.id })
+        // Old index without the new field still decodes.
+        var json = try! JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(again!)) as! [String: Any]
+        json.removeValue(forKey: "savedInvoice")
+        let old = try! JSONDecoder().decode(
+            ScanDocument.self,
+            from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.savedInvoice)
+    }
 }
 
 // MARK: - TextNormalizer

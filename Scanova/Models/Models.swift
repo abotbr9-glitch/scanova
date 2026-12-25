@@ -22,6 +22,9 @@ struct ScanDocument: Codable, Identifiable, Hashable {
         if let editedOCRText, !editedOCRText.isEmpty { return editedOCRText }
         return ocrText
     }
+    /// Invoice fields the user saved from extraction, kept with the
+    /// document so reopening shows them and search finds them.
+    var savedInvoice: InvoiceData?
     var notes: String = ""
     var expiryDate: Date?
     var pageCount: Int = 1

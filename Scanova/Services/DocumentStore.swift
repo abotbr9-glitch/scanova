@@ -130,6 +130,19 @@ final class DocumentStore: ObservableObject {
         }
     }
 
+    /// Save extracted invoice fields onto the document itself.
+    /// Returns true only when the saved data reads back from disk.
+    @discardableResult
+    func saveInvoice(_ data: InvoiceData, for id: UUID) -> Bool {
+        guard documents.contains(where: { $0.id == id }) else { return false }
+        update(id) { $0.savedInvoice = data }
+        guard let raw = try? Data(contentsOf: indexURL),
+              let index = try? JSONDecoder().decode(Index.self, from: raw),
+              let doc = index.documents.first(where: { $0.id == id }),
+              doc.savedInvoice == data else { return false }
+        return true
+    }
+
     func update(_ id: UUID, _ mutate: (inout ScanDocument) -> Void) {
         guard let i = documents.firstIndex(where: { $0.id == id }) else { return }
         mutate(&documents[i]); documents[i].modifiedAt = Date(); save()
@@ -224,6 +237,7 @@ final class DocumentStore: ObservableObject {
                 || TextNormalizer.normalize(doc.ocrText).contains(q)
                 || TextNormalizer.normalize(doc.notes).contains(q)
                 || TextNormalizer.normalize(doc.category).contains(q)
+                || TextNormalizer.normalize(doc.savedInvoice?.searchableText ?? "").contains(q)
         }
     }
     func sorted(_ docs: [ScanDocument], by order: SortOrder) -> [ScanDocument] {

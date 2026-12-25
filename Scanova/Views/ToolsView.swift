@@ -615,7 +615,10 @@ struct InvoiceView: View {
     @State private var pickDoc = false
     @State private var data: InvoiceData?
     @State private var docTitle = ""
+    @State private var docID: UUID?
     @State private var loading = false
+    @State private var saved = false
+    @State private var saveFailed = false
     var body: some View {
         Form {
             Button { pickDoc = true } label: {
@@ -627,6 +630,14 @@ struct InvoiceView: View {
                 HStack { ProgressView(); Text(l.s("جارٍ قراءة الملف…", "Reading file…")) }
             }
             if let data {
+                if saved {
+                    Section {
+                        Label(l.s("بيانات الفاتورة محفوظة مع المستند — تلقاها بالبحث برقمها أو مبلغها",
+                                  "Invoice data saved with the document — find it by searching its number or amount"),
+                              systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green).bold()
+                    }
+                }
                 if !data.summary.isEmpty {
                     Section(l.s("بيانات الفاتورة — راجعها قبل الاعتماد",
                                 "Invoice data — review before relying")) {
@@ -671,9 +682,39 @@ struct InvoiceView: View {
             }
         }
         .navigationTitle(l.s("استخراج بيانات فاتورة", "Invoice Extraction"))
+        .safeAreaInset(edge: .bottom) {
+            if data != nil {
+                Button {
+                    guard let data, let docID else { return }
+                    if store.saveInvoice(data, for: docID) {
+                        saved = true; saveFailed = false
+                    } else { saveFailed = true }
+                } label: {
+                    Label(saved ? l.s("محفوظة ✓ — حفظ مرة أخرى", "Saved ✓ — save again")
+                                : l.s("حفظ بيانات الفاتورة", "Save Invoice Data"),
+                          systemImage: saved ? "checkmark.circle.fill" : "square.and.arrow.down.fill")
+                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.horizontal).padding(.vertical, 8)
+                .background(.bar)
+            }
+        }
+        .alert(l.s("لم تُحفظ البيانات", "Data was not saved"), isPresented: $saveFailed) {
+            Button(l.s("حسناً", "OK"), role: .cancel) {}
+        } message: {
+            Text(l.s("حاول مرة أخرى.", "Please try again."))
+        }
         .sheet(isPresented: $pickDoc) {
             DocumentPickerView(l: l, title: l.s("اختر فاتورة", "Choose Invoice")) { doc in
                 docTitle = doc.title
+                docID = doc.id
+                // Saved fields come back exactly as saved.
+                if let savedInvoice = doc.savedInvoice {
+                    data = savedInvoice; saved = true; loading = false
+                    return
+                }
+                saved = false
                 loading = true
                 Task {
                     // Real page boundaries first; OCR only when the PDF

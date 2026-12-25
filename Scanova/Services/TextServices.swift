@@ -1046,7 +1046,7 @@ struct ShieldEditState: Equatable {
 /// One "label: value" pair exactly as it appears in the file.
 /// `key` is the canonical field (seller, vatNumber, total, …) when the
 /// label is recognised in Arabic or English; nil keeps the original label.
-struct InvoiceField: Identifiable {
+struct InvoiceField: Identifiable, Codable, Hashable {
     let id = UUID()
     var key: String?
     var label: String
@@ -1055,7 +1055,7 @@ struct InvoiceField: Identifiable {
 
 /// Everything found on one page, in file order. Nothing is dropped:
 /// labelled lines become fields, every other line is kept verbatim.
-struct InvoicePageSection: Identifiable {
+struct InvoicePageSection: Identifiable, Codable, Hashable {
     let id = UUID()
     var pageNumber: Int
     var title: String?
@@ -1064,7 +1064,7 @@ struct InvoicePageSection: Identifiable {
 }
 
 /// One priced item row parsed from an invoice page.
-struct InvoiceItem: Identifiable {
+struct InvoiceItem: Identifiable, Codable, Hashable {
     let id = UUID()
     var name: String
     var quantity: String?
@@ -1073,7 +1073,7 @@ struct InvoiceItem: Identifiable {
     var raw: String
 }
 
-struct InvoiceData {
+struct InvoiceData: Codable, Hashable {
     // Canonical summary — taken ONLY from invoice page(s), never mixed
     // with other pages (the old version took the first phone in the whole
     // file, so page 1's number appeared as the invoice phone).
@@ -1091,6 +1091,18 @@ struct InvoiceData {
     var sections: [InvoicePageSection] = []
     /// 1-based numbers of the pages identified as invoice pages.
     var invoicePages: [Int] = []
+
+    /// Every saved label/value/item as one searchable string.
+    var searchableText: String {
+        var parts: [String] = []
+        for f in summary { parts += [f.label, f.value] }
+        for i in itemRows { parts += [i.name, i.quantity ?? "", i.unitPrice ?? "", i.amount ?? ""] }
+        for s in sections {
+            for f in s.fields { parts += [f.label, f.value] }
+            parts += s.lines
+        }
+        return parts.joined(separator: " ")
+    }
 }
 
 enum InvoiceExtractor {
