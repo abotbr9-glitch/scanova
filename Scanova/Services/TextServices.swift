@@ -147,7 +147,7 @@ enum OCRService {
                 continue
             }
             let arabic = row.contains {
-                $0.text.range(of: "[\u0600-\u06FF]",
+                $0.text.range(of: #"[\u0600-\u06FF]"#,
                               options: .regularExpression) != nil }
             let ordered = row.sorted {
                 arabic ? $0.rect.minX > $1.rect.minX
