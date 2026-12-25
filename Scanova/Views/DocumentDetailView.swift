@@ -197,7 +197,9 @@ struct OCRView: View {
                         Label("TXT", systemImage: "doc.text") }
                     Spacer()
                     Button(l.s("حفظ النص", "Save Text")) {
-                        store.saveEditedOCRText(documentID, text); dismiss()
+                        let edited = text
+                        Task { await store.saveEditedOCRText(documentID, edited)
+                               dismiss() }
                     }.buttonStyle(.borderedProminent).tint(Theme.navyFixed)
                 }
             }.padding(16)
@@ -206,7 +208,7 @@ struct OCRView: View {
                 Button(l.s("إغلاق", "Close")) { dismiss() } } }
             .task { await load() }
             // Edits persist even if the user closes without tapping Save.
-            .onDisappear { if loaded, text != initialText { store.saveEditedOCRText(documentID, text) } }
+            .onDisappear { if loaded, text != initialText { let edited = text; Task { await store.saveEditedOCRText(documentID, edited) } } }
         }
     }
     private var entities: some View {

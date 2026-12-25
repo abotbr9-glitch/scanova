@@ -540,29 +540,42 @@ final class DetectionEngineTests: XCTestCase {
     }
 
     @MainActor
-    func testOCRSaveExactUserFlowReopenShowsWritingInsideFile() {
+    func testOCRSaveExactUserFlowReopenShowsWritingInsideFile() async {
         // Exact user flow: import invoice -> OCR -> type after Total ->
-        // Save -> close -> reopen file and OCR screen.
+        // Save -> close -> reopen file and OCR screen. The edit must
+        // appear ON the original page in the same line, with NO
+        // extra "edited text" page.
+        XCTAssertEqual(
+            PDFService.lineEdits(original: "Invoice\nTotal: 5748.85 SAR",
+                                 edited: "Invoice\nTotal: 5748.85 SAR 73838837"),
+            [PDFService.LineEdit(old: "Total: 5748.85 SAR",
+                                 new: "Total: 5748.85 SAR 73838837",
+                                 anchor: nil)])
         let store = DocumentStore()
         let pdf = PDFService.makePDF(text: "Total: 5748.85 SAR", title: "Invoice")
         let doc = store.importPDF(data: pdf, title: "OCR-flow-\(UUID().uuidString)")
-        let edited = "Total: 5748.85 SAR 73838837"
-        store.saveEditedOCRText(doc.id, edited)
-        // Reopen from a FRESH store instance (reads index.json from disk).
+        let edited = "Invoice\nTotal: 5748.85 SAR 73838837"
+        await store.saveEditedOCRText(doc.id, edited)
         let reopened = DocumentStore()
         let back = reopened.documents.first { $0.id == doc.id }
         XCTAssertEqual(back?.displayedOCRText, edited)
-        // The writing is inside the PDF file itself, visible on reopen.
         let fileData = reopened.data(for: back!)
         XCTAssertNotNil(fileData)
-        XCTAssertTrue(PDFService.extractText(from: fileData!).contains("73838837"))
-        // Saving again replaces the edited page, never accumulates pages.
-        let pages1 = PDFService.pageCount(of: fileData!)
-        reopened.saveEditedOCRText(doc.id, edited + " 999")
+        // Same single page, edit drawn on it, no appended page/marker.
+        XCTAssertEqual(PDFService.pageCount(of: fileData!), 1)
+        let extracted = PDFService.extractText(from: fileData!)
+        XCTAssertTrue(extracted.contains("Total: 5748.85 SAR 73838837"),
+                      "edited line on page: \(extracted)")
+        XCTAssertFalse(extracted.contains(PDFService.editedTextMarker))
+        // Saving again edits the same line on the same page.
+        await reopened.saveEditedOCRText(doc.id, edited + " 999")
         let again = DocumentStore()
         let back2 = again.documents.first { $0.id == doc.id }!
         XCTAssertEqual(back2.displayedOCRText, edited + " 999")
-        XCTAssertEqual(PDFService.pageCount(of: again.data(for: back2)!), pages1)
+        let data2 = again.data(for: back2)!
+        XCTAssertEqual(PDFService.pageCount(of: data2), 1)
+        XCTAssertTrue(PDFService.extractText(from: data2)
+            .contains("73838837 999"))
         again.deletePermanently([doc.id])
     }
 }

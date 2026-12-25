@@ -108,22 +108,22 @@ final class DocumentStore: ObservableObject {
         }
     }
 
-    /// Persist the user's edited OCR text for one document (index.json).
-    func saveEditedOCRText(_ id: UUID, _ text: String) {
+    /// Persist the user's edited OCR text: index.json AND drawn on
+    /// the original page at the edited line's own position (white
+    /// cover + new text in the same field). No extra page.
+    func saveEditedOCRText(_ id: UUID, _ text: String) async {
         guard let doc = documents.first(where: { $0.id == id }) else { return }
-        // 1) Persist in index.json (reopening OCR shows it first).
+        let original = doc.displayedOCRText
         update(id) { $0.editedOCRText = text; $0.ocrText = text }
-        // 2) Write it INSIDE the PDF file itself as a visible page, so
-        //    reopening the file shows the user's writing. Skip only when
-        //    the file already carries exactly this edited text.
-        if let data = data(for: doc) {
-            let already = PDFService.extractText(from: data)
-            if !(already.contains(PDFService.editedTextMarker) && already.contains(text)),
-               let out = PDFService.withEditedTextPage(pdf: data, text: text) {
-                replacePDF(doc, with: out)
-            }
+        if let data = data(for: doc),
+           original != text || PDFService.extractText(from: data)
+               .contains(PDFService.editedTextMarker),
+           let out = await PDFService.withEditedLinesOnPage(
+               pdf: data, original: original, edited: text) {
+            replacePDF(doc, with: out)
+            // replacePDF must not lose the edit in the index.
+            update(id) { $0.editedOCRText = text; $0.ocrText = text }
         }
-        // 3) Read-back verification: index on disk must hold the edit.
         if let raw = try? Data(contentsOf: indexURL),
            !String(decoding: raw, as: UTF8.self).contains(text) {
             save()

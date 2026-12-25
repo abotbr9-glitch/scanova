@@ -64,24 +64,270 @@ enum PDFService {
         }
     }
 
-    /// Marker on the visible edited-text page appended by OCR save.
+    /// Marker of the OLD appended edited-text page (builds <=2612250527).
+    /// Saving now draws edits on the original page; any such page left
+    /// by the old build is stripped, never re-added.
     static let editedTextMarker = "SCANOVA-EDITED-TEXT"
-    /// Return the PDF with the user's edited OCR text written INSIDE the
-    /// file as a visible final page (replacing any previous edited page,
-    /// never accumulating). Reopening the file itself shows the writing.
-    static func withEditedTextPage(pdf data: Data, text: String) -> Data? {
-        guard let doc = PDFDocument(data: data) else { return nil }
+
+    struct LineEdit: Equatable {
+        var old: String?      // line being replaced/deleted
+        var new: String?      // replacement/inserted line
+        var anchor: String?   // for inserts: unchanged line above
+    }
+
+    /// Line-level diff (LCS) between the OCR text shown to the user
+    /// and their edited text. Only changed lines are redrawn.
+    static func lineEdits(original: String, edited: String) -> [LineEdit] {
+        func lines(_ t: String) -> [String] {
+            t.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        let a = lines(original), b = lines(edited)
+        guard !a.isEmpty || !b.isEmpty else { return [] }
+        // LCS lengths.
+        var dp = Array(repeating: Array(repeating: 0, count: b.count + 1),
+                       count: a.count + 1)
+        if !a.isEmpty, !b.isEmpty {
+            for i in stride(from: a.count - 1, through: 0, by: -1) {
+                for j in stride(from: b.count - 1, through: 0, by: -1) {
+                    dp[i][j] = a[i] == b[j] ? dp[i + 1][j + 1] + 1
+                        : max(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
+        }
+        enum Op { case keep(String), del(String), ins(String) }
+        var ops: [Op] = []
+        var i = 0, j = 0
+        while i < a.count, j < b.count {
+            if a[i] == b[j] { ops.append(.keep(a[i])); i += 1; j += 1 }
+            else if dp[i + 1][j] >= dp[i][j + 1] { ops.append(.del(a[i])); i += 1 }
+            else { ops.append(.ins(b[j])); j += 1 }
+        }
+        while i < a.count { ops.append(.del(a[i])); i += 1 }
+        while j < b.count { ops.append(.ins(b[j])); j += 1 }
+        // Pair deletes with inserts between keeps as replacements.
+        var edits: [LineEdit] = []
+        var dels: [String] = [], inss: [String] = []
+        var lastKeep: String? = nil
+        func flush() {
+            for k in 0..<max(dels.count, inss.count) {
+                edits.append(LineEdit(
+                    old: k < dels.count ? dels[k] : nil,
+                    new: k < inss.count ? inss[k] : nil,
+                    anchor: k < dels.count ? nil : (dels.last ?? lastKeep)))
+            }
+            dels = []; inss = []
+        }
+        for op in ops {
+            switch op {
+            case .keep(let t): flush(); lastKeep = t
+            case .del(let t): dels.append(t)
+            case .ins(let t): inss.append(t)
+            }
+        }
+        flush()
+        return edits
+    }
+
+    /// Exact rect of a whole line in the PDF text layer
+    /// (normalized, top-left), skipping occurrences already used.
+    static func textLineRect(of line: String, in doc: PDFDocument,
+                             used: inout Set<String>) -> (Int, CGRect)? {
+        for index in 0..<doc.pageCount {
+            guard let page = doc.page(at: index), let text = page.string
+            else { continue }
+            let bounds = page.bounds(for: .mediaBox)
+            guard bounds.width > 0, bounds.height > 0 else { continue }
+            let ns = text as NSString
+            var from = 0
+            while from < ns.length {
+                let r = ns.range(of: line,
+                                 range: NSRange(location: from,
+                                                length: ns.length - from))
+                if r.location == NSNotFound { break }
+                from = r.location + max(1, r.length)
+                let key = "\(index):\(r.location)"
+                if used.contains(key) { continue }
+                var boxes: [CGRect] = []
+                for k in r.location..<(r.location + r.length) {
+                    let cb = page.characterBounds(at: k)
+                    if cb.width > 0, cb.height > 0,
+                       cb.height / bounds.height <= 0.08 { boxes.append(cb) }
+                }
+                guard let first = boxes.first else { continue }
+                let sameLine = boxes.filter {
+                    abs($0.midY - first.midY) <= max(first.height, $0.height) }
+                guard !sameLine.isEmpty else { continue }
+                var union = sameLine.dropFirst().reduce(first) { $0.union($1) }
+                if let sel = page.selection(for: r) {
+                    let sb = sel.bounds(for: page)
+                    if sb.width > 0, sb.height > 0,
+                       abs(sb.midY - union.midY) <= max(union.height, sb.height) {
+                        union = union.union(sb)
+                    }
+                }
+                used.insert(key)
+                return (index, SensitiveShield.topLeftRect(
+                    fromPDFBounds: union, pageBounds: bounds,
+                    rotation: page.rotation))
+            }
+        }
+        return nil
+    }
+
+    /// Draw the user's edited OCR lines ON the original page at the
+    /// original line's position: white cover over the old line, new
+    /// text drawn in its place (same field, same line). No extra
+    /// page; a leftover edited page from the old build is removed.
+    /// Pages are rasterized so the old glyphs are truly gone and
+    /// the drawn line is real selectable text.
+    static func withEditedLinesOnPage(pdf data: Data, original: String,
+                                      edited: String) async -> Data? {
+        guard let doc = PDFDocument(data: data), doc.pageCount > 0
+        else { return nil }
         while doc.pageCount > 1,
               let last = doc.page(at: doc.pageCount - 1)?.string,
               last.contains(editedTextMarker) {
             doc.removePage(at: doc.pageCount - 1)
         }
-        let pagePDF = makePDF(text: text, title: "\(editedTextMarker) النص المعدّل")
-        guard let pages = PDFDocument(data: pagePDF) else { return nil }
-        for i in 0..<pages.pageCount {
-            if let page = pages.page(at: i) { doc.insert(page, at: doc.pageCount) }
+        let edits = lineEdits(original: original, edited: edited)
+        if edits.isEmpty { return doc.dataRepresentation() }
+        // Locate each old/anchor line: text layer first, OCR second.
+        struct Placement { var page: Int; var rect: CGRect; var text: String? }
+        var placements: [Placement] = []
+        var usedText = Set<String>()
+        var ocrCache: [Int: [OCRService.RecognizedLine]] = [:]
+        var usedOCR = Set<String>()
+        func locate(_ line: String) async -> (Int, CGRect)? {
+            if let hit = textLineRect(of: line, in: doc, used: &usedText) {
+                return hit
+            }
+            let needle = SensitiveShield.normalizedForMatch(line)
+            guard !needle.isEmpty else { return nil }
+            var best: (Int, CGRect, Double)? = nil
+            for index in 0..<doc.pageCount {
+                if ocrCache[index] == nil {
+                    if let image = autoreleasepool(invoking: {
+                        pageImage(from: doc.dataRepresentation() ?? data,
+                                  at: index, maxDimension: 1600) }) {
+                        ocrCache[index] = await OCRService.recognizeLines(image: image)
+                    } else { ocrCache[index] = [] }
+                }
+                for (li, ocrLine) in (ocrCache[index] ?? []).enumerated() {
+                    let key = "\(index):\(li)"
+                    if usedOCR.contains(key) { continue }
+                    let norm = SensitiveShield.normalizedForMatch(ocrLine.text)
+                    guard !norm.isEmpty else { continue }
+                    let score: Double
+                    if norm == needle { score = 1 }
+                    else if norm.contains(needle) || needle.contains(norm) {
+                        score = Double(min(norm.count, needle.count))
+                            / Double(max(norm.count, needle.count))
+                    } else {
+                        let a = Set(needle.split(separator: " ").map(String.init))
+                        let b = Set(norm.split(separator: " ").map(String.init))
+                        // normalizedForMatch may strip spaces; fall back
+                        // to common-prefix ratio.
+                        if a.count > 1 || b.count > 1 {
+                            score = Double(a.intersection(b).count)
+                                / Double(max(a.count, b.count))
+                        } else {
+                            var common = 0
+                            for (x, y) in zip(needle, norm) {
+                                if x == y { common += 1 } else { break }
+                            }
+                            score = Double(common)
+                                / Double(max(needle.count, norm.count))
+                        }
+                    }
+                    if score >= 0.55, score > (best?.2 ?? 0) {
+                        best = (index, ocrLine.rect, score)
+                    }
+                }
+            }
+            if let best {
+                // Mark the winning OCR line used.
+                for (li, ocrLine) in (ocrCache[best.0] ?? []).enumerated()
+                where ocrLine.rect == best.1 {
+                    usedOCR.insert("\(best.0):\(li)"); break
+                }
+                return (best.0, best.1)
+            }
+            return nil
         }
-        return doc.dataRepresentation()
+        for edit in edits {
+            if let old = edit.old {
+                guard let (page, rect) = await locate(old) else { continue }
+                placements.append(Placement(page: page, rect: rect,
+                                            text: edit.new))
+            } else if let anchor = edit.anchor, let new = edit.new {
+                guard let (page, rect) = await locate(anchor) else { continue }
+                let below = CGRect(x: rect.minX,
+                                   y: min(0.96, rect.maxY + rect.height * 0.25),
+                                   width: rect.width, height: rect.height)
+                placements.append(Placement(page: page, rect: below, text: new))
+            }
+        }
+        guard !placements.isEmpty else { return doc.dataRepresentation() }
+        let renderer = UIGraphicsPDFRenderer(bounds: a4)
+        return renderer.pdfData { ctx in
+            for i in 0..<doc.pageCount {
+              autoreleasepool {
+                guard let page = doc.page(at: i) else { return }
+                let bounds = page.bounds(for: .mediaBox)
+                ctx.beginPage(withBounds: CGRect(origin: .zero, size: bounds.size),
+                              pageInfo: [:])
+                let thumb = page.thumbnail(
+                    of: CGSize(width: bounds.width * 2,
+                               height: bounds.height * 2), for: .mediaBox)
+                thumb.draw(in: CGRect(origin: .zero, size: bounds.size))
+                let cg = ctx.cgContext
+                for p in placements where p.page == i {
+                    let lineRect = CGRect(
+                        x: p.rect.minX * bounds.width,
+                        y: p.rect.minY * bounds.height,
+                        width: p.rect.width * bounds.width,
+                        height: p.rect.height * bounds.height)
+                    // Cover extends right to the margin so a longer
+                    // edited line (typed numbers after the value)
+                    // sits on clean white in the same field.
+                    let cover = CGRect(
+                        x: max(0, lineRect.minX - 2),
+                        y: max(0, lineRect.minY - lineRect.height * 0.18),
+                        width: bounds.width - max(0, lineRect.minX - 2) - 24,
+                        height: lineRect.height * 1.36)
+                    cg.setFillColor(UIColor.white.cgColor)
+                    cg.fill(cover)
+                    guard let text = p.text, !text.isEmpty else { continue }
+                    let isArabic = text.unicodeScalars.contains {
+                        (0x0600...0x06FF).contains($0.value) }
+                    var fontSize = max(8, lineRect.height * 0.92)
+                    func attrs(_ size: CGFloat) -> [NSAttributedString.Key: Any] {
+                        let para = NSMutableParagraphStyle()
+                        para.alignment = isArabic ? .right : .left
+                        para.baseWritingDirection = isArabic
+                            ? .rightToLeft : .leftToRight
+                        return [.font: UIFont.systemFont(ofSize: size),
+                                .foregroundColor: UIColor.black,
+                                .paragraphStyle: para]
+                    }
+                    while fontSize > 7,
+                          (text as NSString).size(withAttributes: attrs(fontSize)).width
+                            > cover.width - 4 {
+                        fontSize -= 0.5
+                    }
+                    let drawRect = CGRect(x: cover.minX + 2,
+                                          y: lineRect.minY
+                                            - lineRect.height * 0.08,
+                                          width: cover.width - 4,
+                                          height: lineRect.height * 1.3)
+                    (text as NSString).draw(in: drawRect,
+                                            withAttributes: attrs(fontSize))
+                }
+              }
+            }
+        }
     }
 
     // MARK: Inspect
