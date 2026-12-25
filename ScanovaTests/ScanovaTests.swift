@@ -1103,3 +1103,45 @@ extension SensitiveShieldTests {
         XCTAssertEqual(ExpensesAggregator.unpaid(entries).first?.remaining, 2900)
     }
 }
+
+// MARK: - Smart compression (never larger than the input)
+
+final class SmartCompressionTests: XCTestCase {
+
+    /// A small text PDF (~35 KB class) must stay <= its original size at
+    /// every level; re-rendering it as JPEG pages used to grow 35 -> 47 KB.
+    func testSmallTextPDFNeverGrows() throws {
+        let original = PDFService.makePDF(
+            text: "Name: Fahad\nID: 1045678901\nPhone: 0551234567\nEmail: fahad@example.com\nIBAN: SA4420000001234567891234",
+            title: "Test Data")
+        for level in [PDFService.CompressionLevel.light, .medium, .strong] {
+            let outcome = try XCTUnwrap(PDFService.compressSmart(pdf: original, level: level))
+            XCTAssertLessThanOrEqual(outcome.data.count, original.count)
+            if outcome.alreadySmall {
+                XCTAssertEqual(outcome.data, original)
+            }
+        }
+    }
+
+    /// A large noisy-image PDF must actually shrink.
+    func testLargeImagePDFShrinks() throws {
+        let size = CGSize(width: 1800, height: 2400)
+        let noise = UIGraphicsImageRenderer(size: size).image { ctx in
+            var seed: UInt64 = 88172645463325252
+            func next() -> CGFloat {
+                seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17
+                return CGFloat(seed % 256) / 255
+            }
+            for y in stride(from: 0, to: size.height, by: 6) {
+                for x in stride(from: 0, to: size.width, by: 6) {
+                    UIColor(red: next(), green: next(), blue: next(), alpha: 1).setFill()
+                    ctx.fill(CGRect(x: x, y: y, width: 6, height: 6))
+                }
+            }
+        }
+        let original = PDFService.makePDF(images: [noise, noise], quality: 0.98)
+        let outcome = try XCTUnwrap(PDFService.compressSmart(pdf: original, level: .medium))
+        XCTAssertFalse(outcome.alreadySmall)
+        XCTAssertLessThan(outcome.data.count, original.count)
+    }
+}
