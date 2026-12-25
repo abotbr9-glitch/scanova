@@ -335,7 +335,7 @@ struct HelpView: View {
             }
             Section(l.s("أين تُحفظ ملفاتي؟", "Where are my files?")) {
                 Text(l.s("داخل التطبيق على جهازك. فعّل «النسخ الاحتياطي في iCloud الخاص بك» من الإعدادات حتى ترجع ملفاتك إذا حذفت التطبيق وأعدت تثبيته؛ بدونه حذف التطبيق يحذف ملفاتك نهائياً.",
-                         "Inside the app on your device. Turn on \u201cBackup to your own iCloud\u201d in Settings so your files return if you delete and reinstall the app; without it, deleting the app deletes your files permanently."))
+                         "Inside the app on your device. Turn on “Backup to your own iCloud” in Settings so your files return if you delete and reinstall the app; without it, deleting the app deletes your files permanently."))
             }
             Section(l.s("الدعم", "Support")) {
                 Link(l.s("مراسلة الدعم", "Email Support"),
