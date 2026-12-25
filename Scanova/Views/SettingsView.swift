@@ -15,6 +15,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section(l.s("حماية ملفاتك من الحذف", "Protect your files from deletion")) {
+                    ICloudBackupCard(l: l)
+                }
                 Section {
                     Button { showPaywall = true } label: {
                         HStack {
@@ -64,8 +67,11 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary) }
                     HStack { Text(l.s("عدد المستندات", "Documents")); Spacer()
                         Text("\(store.active.count)").foregroundStyle(.secondary) }
-                    Text(l.s("الملفات محفوظة داخل التطبيق على جهازك فقط. لا رفع تلقائي للسحابة.",
-                             "Files are stored inside the app on your device only. No automatic cloud upload."))
+                    Text(store.icloudEnabled
+                         ? l.s("النسخ الاحتياطي مفعّل: نسخة في iCloud الخاص بك، ولا خادم منّا.",
+                               "Backup is on: a copy lives in your own iCloud, with no server of ours.")
+                         : l.s("النسخ الاحتياطي غير مفعّل: الملفات داخل التطبيق فقط، وحذف التطبيق يحذفها نهائياً.",
+                               "Backup is off: files live only inside the app, and deleting the app deletes them permanently."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section(l.s("حول", "About")) {
@@ -87,6 +93,92 @@ struct SettingsView: View {
         case .free: return l.s("الخطة المجانية", "Free Plan")
         case .plus: return "PAXDOC Plus"
         case .pro: return "PAXDOC Pro"
+        }
+    }
+}
+
+
+/// Prominent iCloud backup card: the ON/OFF consequence is spelled out
+/// in plain words so nobody is surprised after deleting the app.
+struct ICloudBackupCard: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @State private var confirmDelete = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: "icloud.fill")
+                    .font(.system(size: 34)).foregroundStyle(Theme.navy)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l.s("النسخ الاحتياطي في iCloud الخاص بك",
+                             "Backup to your own iCloud"))
+                        .font(.headline)
+                    Text(l.s("اختياري — بدون خادم منّا، النسخة في حسابك أنت",
+                             "Optional — no server of ours; the copy is in your account"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(get: { store.icloudEnabled },
+                                         set: { store.setICloudEnabled($0) }))
+                    .labelsHidden()
+            }
+            if store.icloudEnabled {
+                Label(l.s("مفعّل: مستنداتك وفواتيرك المحفوظة تُنسخ إلى iCloud الخاص بك، وإذا حذفت التطبيق وأعدت تثبيته ترجع ملفاتك.",
+                          "On: your documents and saved invoices are copied to your own iCloud, and if you delete and reinstall the app your files come back."),
+                      systemImage: "checkmark.shield.fill")
+                    .font(.subheadline).foregroundStyle(.green)
+            } else {
+                Label(l.s("غير مفعّل: ملفاتك داخل التطبيق فقط، وإذا حذفت التطبيق تُحذف ملفاتك نهائياً ولا ترجع.",
+                          "Off: your files live only inside the app, and if you delete the app your files are deleted permanently and do not come back."),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline).foregroundStyle(Theme.danger)
+            }
+            statusLine
+            if store.hasCloudBackup {
+                Button(role: .destructive) { confirmDelete = true } label: {
+                    Label(l.s("حذف نسخة iCloud", "Delete the iCloud copy"),
+                          systemImage: "trash")
+                        .font(.subheadline)
+                }
+                .confirmationDialog(
+                    l.s("حذف نسخة iCloud؟ ملفاتك على الجهاز تبقى كما هي.",
+                        "Delete the iCloud copy? Files on this device stay untouched."),
+                    isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button(l.s("احذف نسخة iCloud", "Delete iCloud copy"),
+                           role: .destructive) { store.deleteICloudBackup() }
+                    Button(l.s("إلغاء", "Cancel"), role: .cancel) {}
+                }
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder private var statusLine: some View {
+        switch store.icloudStatus {
+        case .off:
+            EmptyView()
+        case .syncing:
+            HStack(spacing: 8) {
+                ProgressView()
+                Text(l.s("جارٍ النسخ إلى iCloud…", "Backing up to iCloud…"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        case .synced(let date):
+            Label(l.s("آخر نسخ ناجح: ", "Last successful backup: ")
+                  + date.formatted(date: .abbreviated, time: .shortened),
+                  systemImage: "icloud.and.arrow.up.fill")
+                .font(.caption).foregroundStyle(.secondary)
+        case .unavailable:
+            Label(l.s("iCloud غير متاح: سجّل دخولك بحساب Apple وفعّل iCloud Drive من إعدادات iPhone، ثم أعد المحاولة. ملفاتك على الجهاز لم تُمس.",
+                      "iCloud unavailable: sign in with your Apple Account and enable iCloud Drive in iPhone Settings, then try again. Files on this device are untouched."),
+                  systemImage: "icloud.slash.fill")
+                .font(.caption).foregroundStyle(Theme.danger)
+        case .failed:
+            Label(l.s("فشل النسخ هذه المرة. ملفاتك على الجهاز لم تُمس، وسنعيد المحاولة تلقائياً.",
+                      "Backup failed this time. Files on this device are untouched and we will retry automatically."),
+                  systemImage: "exclamationmark.icloud.fill")
+                .font(.caption).foregroundStyle(Theme.danger)
         }
     }
 }
@@ -179,7 +271,8 @@ struct LegalView: View {
         l.s("""
         سياسة خصوصية PAXDOC
 
-        • يعمل التطبيق بالكامل على جهازك. لا حساب، ولا خادم، ولا رفع تلقائي لملفاتك.
+        • يعمل التطبيق على جهازك. لا حساب عندنا، ولا خادم منّا، ولا نستلم ملفاتك أبداً.
+        • النسخ الاحتياطي في iCloud اختياري وبقرارك: إذا فعّلته تُنسخ مستنداتك إلى iCloud الخاص بك أنت حتى ترجع بعد حذف التطبيق وإعادة تثبيته، وإذا لم تفعّله تبقى داخل التطبيق فقط وتُحذف بحذفه.
         • المستندات والصور والنصوص المستخرجة تُحفظ داخل مساحة التطبيق الخاصة على جهازك.
         • المسح ومعالجة الصور وOCR تتم محلياً باستخدام مكتبات Apple على الجهاز.
         • لا نجمع محتويات مستنداتك ولا نستخدمها للإعلانات أو التحليلات.
@@ -191,7 +284,8 @@ struct LegalView: View {
         """, """
         PAXDOC Privacy Policy
 
-        • The app works entirely on your device. No account, no server, no automatic upload of your files.
+        • The app works on your device. No account with us, no server of ours, and we never receive your files.
+        • iCloud backup is optional and your choice: if you turn it on, your documents are copied to your own iCloud so they return after deleting and reinstalling the app; if you leave it off, they stay only inside the app and are deleted with it.
         • Documents, images and extracted text are stored in the app's private space on your device.
         • Scanning, image processing and OCR run locally using Apple frameworks on-device.
         • We do not collect your document contents or use them for ads or analytics.
@@ -240,8 +334,8 @@ struct HelpView: View {
                          "No. Scanning, OCR, editing, search and reminders work offline. Internet is only needed for Apple subscriptions."))
             }
             Section(l.s("أين تُحفظ ملفاتي؟", "Where are my files?")) {
-                Text(l.s("داخل التطبيق على جهازك فقط. شاركها أو صدّرها إلى Files متى شئت.",
-                         "Inside the app on your device only. Share or export to Files anytime."))
+                Text(l.s("داخل التطبيق على جهازك. فعّل «النسخ الاحتياطي في iCloud الخاص بك» من الإعدادات حتى ترجع ملفاتك إذا حذفت التطبيق وأعدت تثبيته؛ بدونه حذف التطبيق يحذف ملفاتك نهائياً.",
+                         "Inside the app on your device. Turn on \u201cBackup to your own iCloud\u201d in Settings so your files return if you delete and reinstall the app; without it, deleting the app deletes your files permanently."))
             }
             Section(l.s("الدعم", "Support")) {
                 Link(l.s("مراسلة الدعم", "Email Support"),

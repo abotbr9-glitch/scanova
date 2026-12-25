@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject var security: SecurityService
     @AppStorage("scanova.language") private var language = "ar"
     @AppStorage("scanova.onboarded") private var onboarded = false
+    @AppStorage(ICloudBackup.noticeShownKey) private var icloudNoticeShown = false
     @State private var tab = 0
     @State private var showScanner = false
     @State private var splashDone = false
@@ -19,7 +20,7 @@ struct ContentView: View {
                     }
                 }
             } else if !onboarded {
-                OnboardingView(l: l) { onboarded = true }
+                OnboardingView(l: l) { onboarded = true; icloudNoticeShown = true }
             } else if security.isLocked {
                 LockView(l: l)
             } else {
@@ -48,6 +49,11 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $showScanner) {
             ScannerFlowView(l: l)
         }
+        .sheet(isPresented: Binding(
+            get: { onboarded && !icloudNoticeShown },
+            set: { if !$0 { icloudNoticeShown = true } })) {
+            ICloudNoticeView(l: l) { icloudNoticeShown = true }
+        }
     }
 }
 
@@ -69,6 +75,7 @@ struct SplashView: View {
 
 struct OnboardingView: View {
     let l: L; var done: () -> Void
+    @EnvironmentObject var store: DocumentStore
     @State private var page = 0
     private var slides: [(String, String, String)] {
         [( "doc.viewfinder", l.s("امسح مستنداتك باحترافية", "Scan professionally"),
@@ -91,14 +98,63 @@ struct OnboardingView: View {
                         Text(slide.2).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }.padding(32).tag(i)
                 }
+                // Final slide: the iCloud choice, impossible to miss.
+                ScrollView {
+                    VStack(spacing: 18) {
+                        Image(systemName: "icloud.fill")
+                            .font(.system(size: 64)).foregroundStyle(Theme.navy)
+                        Text(l.s("احمِ ملفاتك من الحذف", "Protect your files from deletion"))
+                            .font(.title.bold()).multilineTextAlignment(.center)
+                        if store.hasCloudBackup && !store.icloudEnabled {
+                            Text(l.s("وجدنا نسخة احتياطية سابقة في iCloud الخاص بك. فعّل الخيار التالي لاسترجاع ملفاتك.",
+                                     "We found an earlier backup in your iCloud. Turn on the option below to bring your files back."))
+                                .font(.subheadline.bold()).foregroundStyle(.green)
+                                .multilineTextAlignment(.center)
+                        }
+                        ICloudBackupCard(l: l)
+                            .padding(16)
+                            .background(RoundedRectangle(cornerRadius: 16)
+                                .fill(Color.secondary.opacity(0.08)))
+                    }.padding(24)
+                }.tag(3)
             }.tabViewStyle(.page)
-            PrimaryButton(title: page == 2 ? l.s("ابدأ الآن", "Get Started") : l.s("التالي", "Next"),
+            PrimaryButton(title: page == 3 ? l.s("ابدأ الآن", "Get Started") : l.s("التالي", "Next"),
                           icon: "arrow.forward") {
-                if page < 2 { withAnimation { page += 1 } } else { done() }
+                if page < 3 { withAnimation { page += 1 } } else { done() }
             }.padding(.horizontal, 24)
             Button(l.s("تخطي", "Skip")) { done() }.foregroundStyle(.secondary)
                 .padding(.bottom, 16)
         }
+    }
+}
+
+
+/// One-time, unmissable notice: deleting the app deletes local files
+/// unless the optional iCloud backup (user's own account) is on.
+struct ICloudNoticeView: View {
+    let l: L
+    var done: () -> Void
+    @EnvironmentObject var store: DocumentStore
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                Image(systemName: "icloud.fill")
+                    .font(.system(size: 60)).foregroundStyle(Theme.navy)
+                Text(l.s("انتبه: ملفاتك قد تُحذف مع التطبيق",
+                         "Important: your files can be deleted with the app"))
+                    .font(.title2.bold()).multilineTextAlignment(.center)
+                Text(l.s("إذا حذفت PAXDOC تُحذف مستنداته معه نهائياً. فعّل النسخ الاحتياطي الاختياري في iCloud الخاص بك حتى ترجع ملفاتك بعد إعادة التثبيت. النسخة في حسابك أنت، ولا خادم منّا ولا نستلم ملفاتك.",
+                         "If you delete PAXDOC, its documents are deleted with it permanently. Turn on the optional backup to your own iCloud so your files return after reinstalling. The copy lives in your account; we have no server and never receive your files."))
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                ICloudBackupCard(l: l)
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 16)
+                        .fill(Color.secondary.opacity(0.08)))
+                PrimaryButton(title: l.s("فهمت، أكمل", "Got it, continue"),
+                              icon: "checkmark") { done() }
+            }.padding(24)
+        }
+        .interactiveDismissDisabled()
     }
 }
 

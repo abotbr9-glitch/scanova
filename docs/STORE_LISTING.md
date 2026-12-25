@@ -28,7 +28,7 @@ PAXDOC ماسح مستندات ومدير ملفات PDF مصمم بالعربي
 
 امسح العقود والفواتير والأوراق الرسمية والمذكرات بكاميرا آيفون، وحوّلها إلى
 ملفات PDF واضحة ومنظّمة خلال ثوانٍ. كل شيء يعمل على جهازك مباشرة: دون
-إنترنت، ودون حساب، ودون رفع مستنداتك إلى أي خادم.
+حساب عندنا، ودون رفع مستنداتك إلى أي خادم منّا — مع نسخ احتياطي اختياري في iCloud الخاص بك حتى ترجع ملفاتك بعد حذف التطبيق.
 
 المزايا:
 • مسح مستندات بالكاميرا مع اكتشاف الحواف وتصحيح المنظور
@@ -59,8 +59,10 @@ full English support and correct RTL/LTR layouts.
 
 Scan contracts, invoices, official papers, and notes with your iPhone camera
 and turn them into clean, organized PDFs in seconds. Everything runs on your
-device: no internet, no account, and no uploading your documents to any
-server.
+device: no account with us and no uploading your documents to any server
+of ours. Optional backup to your own iCloud brings your files back after
+deleting and reinstalling the app; without it, deleting the app deletes
+your files permanently.
 
 Features:
 • Camera document scanning with edge detection and perspective correction
@@ -123,7 +125,7 @@ trademarks or features the app does not have.)
 - Privacy URL: https://abotbr9-glitch.github.io/scanova/privacy.html
 - Support URL: https://abotbr9-glitch.github.io/scanova/support.html
 - Support email: abotbr9@gmail.com
-- Privacy label: Data Not Collected (no accounts/servers/analytics/ads/tracking; documents stay on device unless user shares).
+- Privacy label: Data Not Collected (no accounts/servers/analytics/ads/tracking; documents stay on device unless user shares or enables optional backup to their own iCloud — developer never receives them).
 - Age rating: 4+ expected (no objectionable content, no unrestricted web access, no gambling).
 - Export compliance: ITSAppUsesNonExemptEncryption=false in Info.plist/project.yml (only standard iOS encryption).
 - Subscriptions: PAXDOC Plus SAR 14.99/month, PAXDOC Pro SAR 24.99/month (existing product IDs com.sultan509.scanova.plus.monthly / .pro.monthly; yearly IDs exist in code but no ASC yearly products/prices approved yet — do not advertise yearly until created). Auto-renew until cancelled at least 24h before period end; manage/cancel in App Store account settings; payment charged to Apple ID at confirmation; restore purchases in app; files never deleted on expiry.
@@ -131,7 +133,7 @@ trademarks or features the app does not have.)
 ## Final description — Arabic
 
 ```text
-PAXDOC ماسح مستندات ومدير PDF بالعربية أولاً مع دعم كامل للإنجليزية، يعمل بالكامل على جهازك: دون إنترنت، دون حساب، ودون رفع مستنداتك لأي خادم.
+PAXDOC ماسح مستندات ومدير PDF بالعربية أولاً مع دعم كامل للإنجليزية، يعمل على جهازك: دون حساب عندنا ودون رفع مستنداتك لأي خادم منّا، مع نسخ احتياطي اختياري في iCloud الخاص بك يرجّع ملفاتك بعد حذف التطبيق وإعادة تثبيته — وبدونه حذف التطبيق يحذف ملفاتك نهائياً.
 
 المزايا:
 • مسح بالكاميرا وتحويل الصور إلى PDF متعدد الصفحات
@@ -154,7 +156,7 @@ PAXDOC ماسح مستندات ومدير PDF بالعربية أولاً مع �
 ## Final description — English
 
 ```text
-PAXDOC is an Arabic-first document scanner and PDF manager with full English support, working entirely on your device: no internet, no account, no uploading your documents to any server.
+PAXDOC is an Arabic-first document scanner and PDF manager with full English support, working on your device: no account with us and no uploading your documents to any server of ours, with optional backup to your own iCloud that brings your files back after deleting and reinstalling the app — without it, deleting the app deletes your files permanently.
 
 Features:
 • Camera scanning and image-to-PDF, multi-page documents

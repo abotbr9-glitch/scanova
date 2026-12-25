@@ -7,15 +7,26 @@ final class DocumentStore: ObservableObject {
     @Published var folders: [DocFolder] = []
     @Published var signatures: [SignatureItem] = []
     @Published var reminders: [ReminderItem] = []
+    /// Optional iCloud backup (user's own container; off by default,
+    /// explained prominently before the user decides).
+    @Published var icloudEnabled = UserDefaults.standard.bool(forKey: ICloudBackup.enabledKey)
+    @Published var icloudStatus: ICloudStatus = .off
+    @Published var hasCloudBackup = false
+    private var deletedIDs: [UUID] = []
+    private var syncInFlight = false
+    private var syncPending = false
 
     let root: URL
     private var indexURL: URL { root.appendingPathComponent("index.json") }
 
-    private struct Index: Codable {
+    struct Index: Codable {
         var documents: [ScanDocument] = []
         var folders: [DocFolder] = []
         var signatures: [SignatureItem] = []
         var reminders: [ReminderItem] = []
+        /// Permanently deleted document ids, so an iCloud restore never
+        /// resurrects them. Optional: old indexes without the key decode.
+        var deletedIDs: [UUID]?
     }
 
     init() {
@@ -26,6 +37,84 @@ final class DocumentStore: ObservableObject {
         if folders.isEmpty {
             folders = defaultCategories.map { DocFolder(name: $0) }
             save()
+        }
+        // Restore/merge from the user's iCloud on launch when enabled,
+        // and detect an existing backup after a reinstall so onboarding
+        // can offer to bring the files back.
+        Task { [weak self] in
+            let exists = await Task.detached { ICloudBackup.hasCloudBackup() }.value
+            guard let self else { return }
+            self.hasCloudBackup = exists
+            if self.icloudEnabled { self.syncICloudNow() }
+        }
+    }
+
+    // MARK: iCloud backup
+
+    func setICloudEnabled(_ on: Bool) {
+        icloudEnabled = on
+        UserDefaults.standard.set(on, forKey: ICloudBackup.enabledKey)
+        if on { syncICloudNow() } else { icloudStatus = .off }
+    }
+
+    /// Merge with iCloud now (restore + upload). A failure only changes
+    /// the status line; local files are never deleted by sync.
+    func syncICloudNow() {
+        guard icloudEnabled else { icloudStatus = .off; return }
+        if syncInFlight { syncPending = true; return }
+        syncInFlight = true
+        icloudStatus = .syncing
+        let localRoot = root
+        Task { [weak self] in
+            let result: Result<DocumentStore.Index, Error> = await Task.detached {
+                guard let cloudRoot = ICloudBackup.cloudRoot() else {
+                    return .failure(CocoaError(.fileNoSuchFile))
+                }
+                do { return .success(try ICloudBackup.performSync(
+                    localRoot: localRoot, cloudRoot: cloudRoot)) }
+                catch { return .failure(error) }
+            }.value
+            guard let self else { return }
+            self.syncInFlight = false
+            switch result {
+            case .success(let merged):
+                self.documents = merged.documents
+                self.folders = merged.folders
+                self.signatures = merged.signatures
+                self.reminders = merged.reminders
+                self.deletedIDs = merged.deletedIDs ?? []
+                self.hasCloudBackup = true
+                self.icloudStatus = .synced(Date())
+            case .failure:
+                let reachable = await Task.detached {
+                    ICloudBackup.cloudRoot() != nil
+                }.value
+                self.icloudStatus = reachable ? .failed : .unavailable
+            }
+            if self.syncPending {
+                self.syncPending = false
+                self.syncICloudNow()
+            }
+        }
+    }
+
+    /// Delete only the iCloud copy; local files stay. Turns sync off.
+    func deleteICloudBackup() {
+        Task { [weak self] in
+            let ok = await Task.detached {
+                (try? ICloudBackup.deleteCloudBackup()) != nil
+            }.value
+            guard let self, ok else { return }
+            self.hasCloudBackup = false
+            self.setICloudEnabled(false)
+        }
+    }
+
+    private func scheduleICloudSync() {
+        guard icloudEnabled else { return }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            self?.syncICloudNow()
         }
     }
 
@@ -46,13 +135,16 @@ final class DocumentStore: ObservableObject {
               let index = try? JSONDecoder().decode(Index.self, from: data) else { return }
         documents = index.documents; folders = index.folders
         signatures = index.signatures; reminders = index.reminders
+        deletedIDs = index.deletedIDs ?? []
     }
     func save() {
         let index = Index(documents: documents, folders: folders,
-                          signatures: signatures, reminders: reminders)
+                          signatures: signatures, reminders: reminders,
+                          deletedIDs: deletedIDs)
         if let data = try? JSONEncoder().encode(index) {
             try? data.write(to: indexURL, options: .atomic)
         }
+        scheduleICloudSync()
     }
 
     // MARK: Create
@@ -194,6 +286,7 @@ final class DocumentStore: ObservableObject {
             for name in doc.pageImageNames { try? FileManager.default.removeItem(at: fileURL(name)) }
         }
         documents.removeAll { ids.contains($0.id) }
+        deletedIDs.append(contentsOf: ids)
         save()
     }
 

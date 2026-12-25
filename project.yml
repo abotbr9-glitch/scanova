@@ -27,7 +27,13 @@ targets:
       - path: Scanova
     entitlements:
       path: Scanova/Scanova.entitlements
-      properties: {}
+      properties:
+        com.apple.developer.icloud-container-identifiers:
+          - iCloud.com.sultan509.scanova
+        com.apple.developer.icloud-services:
+          - CloudDocuments
+        com.apple.developer.ubiquity-container-identifiers:
+          - iCloud.com.sultan509.scanova
     info:
       path: Scanova/Info.plist
       properties:

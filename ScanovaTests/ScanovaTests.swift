@@ -1145,3 +1145,57 @@ final class SmartCompressionTests: XCTestCase {
         XCTAssertLessThan(outcome.data.count, original.count)
     }
 }
+
+// MARK: - Optional iCloud backup merge
+
+final class ICloudBackupTests: XCTestCase {
+    private func doc(_ id: UUID, _ title: String, modified: Date) -> ScanDocument {
+        var d = ScanDocument(id: id, title: title, fileName: "\(id.uuidString).pdf")
+        d.modifiedAt = modified
+        return d
+    }
+
+    func testMergeRestoresCloudDocsAndNewerWins() {
+        let shared = UUID(), cloudOnly = UUID(), localOnly = UUID()
+        let old = Date(timeIntervalSince1970: 1000)
+        let new = Date(timeIntervalSince1970: 2000)
+        let local = DocumentStore.Index(documents: [
+            doc(shared, "local-new", modified: new),
+            doc(localOnly, "local", modified: old)])
+        let cloud = DocumentStore.Index(documents: [
+            doc(shared, "cloud-old", modified: old),
+            doc(cloudOnly, "restored", modified: old)])
+        let merged = ICloudBackup.merge(local: local, cloud: cloud)
+        XCTAssertEqual(Set(merged.documents.map(\.id)), [shared, cloudOnly, localOnly])
+        XCTAssertEqual(merged.documents.first { $0.id == shared }?.title, "local-new")
+    }
+
+    func testMergeNeverResurrectsPermanentlyDeleted() {
+        let deleted = UUID()
+        let local = DocumentStore.Index(documents: [], deletedIDs: [deleted])
+        let cloud = DocumentStore.Index(
+            documents: [doc(deleted, "gone", modified: Date())])
+        let merged = ICloudBackup.merge(local: local, cloud: cloud)
+        XCTAssertTrue(merged.documents.isEmpty)
+        XCTAssertEqual(merged.deletedIDs, [deleted])
+    }
+
+    func testMergeDedupesSameNameFoldersAndRemaps() {
+        let localFolder = DocFolder(name: "فواتير")
+        let cloudFolder = DocFolder(name: "فواتير")
+        var d = doc(UUID(), "invoice", modified: Date())
+        d.folderID = cloudFolder.id
+        let merged = ICloudBackup.merge(
+            local: DocumentStore.Index(folders: [localFolder]),
+            cloud: DocumentStore.Index(documents: [d], folders: [cloudFolder]))
+        XCTAssertEqual(merged.folders.count, 1)
+        XCTAssertEqual(merged.documents.first?.folderID, merged.folders.first?.id)
+    }
+
+    func testOldIndexWithoutDeletedIDsDecodes() throws {
+        let json = #"{"documents":[],"folders":[],"signatures":[],"reminders":[]}"#
+        let index = try JSONDecoder().decode(
+            DocumentStore.Index.self, from: Data(json.utf8))
+        XCTAssertNil(index.deletedIDs)
+    }
+}

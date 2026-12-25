@@ -2,8 +2,8 @@
 
 _Last updated: 25 December 2026_
 
-PAXDOC is a document scanner and PDF manager designed to work **offline, on
-your device**. This policy explains what the app does and does not do with
+PAXDOC is a document scanner and PDF manager designed to work **on your
+device**, with one optional exception you control: iCloud backup. This policy explains what the app does and does not do with
 your information.
 
 ## What we collect
@@ -14,13 +14,21 @@ receive your documents, images, or personal information.
 
 ## Your documents
 
-- Scans, photos you import, and PDFs you create are stored only in the app's
+- Scans, photos you import, and PDFs you create are stored in the app's
   private storage on your iPhone.
+- **Optional iCloud backup:** if you turn on "Backup to your own iCloud"
+  in Settings, your documents, saved invoice data, signatures and
+  reminders are copied to **your own** iCloud account (Apple's service)
+  so they return if you delete and reinstall the app. This is off by
+  default, the copy is in your account under Apple's privacy policy, and
+  we have no server and never receive it. Turning it off stops syncing;
+  "Delete the iCloud copy" in Settings removes the backup. If backup is
+  off, deleting the app deletes its documents permanently.
 - Document content leaves your device only when **you** explicitly share,
   export, or print it (for example through the iOS share sheet). The
   destination you choose then handles that copy under its own policy.
-- Deleting a document in the app deletes its stored files from the app.
-  Deleting the app deletes all of its stored documents.
+- Deleting a document permanently in the app deletes its stored files
+  and, when backup is on, its iCloud copy too.
 
 ## Permissions
 
@@ -47,10 +55,10 @@ PAXDOC does not collect data from anyone, including children.
 
 ## Changes
 
-If a future version adds any feature that sends data off the device (for
-example an optional online service), this policy and the App Store privacy
-labels will be updated **before** that version is released, and the feature
-will be clearly described in the app.
+The optional iCloud backup above is the only off-device feature, it is
+clearly described in the app before you enable it, and the copy goes to
+your own Apple account — never to us. Any future off-device feature will
+update this policy and the App Store privacy labels **before** release.
 
 ## Contact
 
@@ -62,8 +70,8 @@ Questions about this policy: abotbr9@gmail.com
 
 _آخر تحديث: 25 ديسمبر 2026_
 
-تطبيق PAXDOC ماسح مستندات ومدير ملفات PDF مصمم للعمل **دون اتصال
-بالإنترنت، على جهازك مباشرة**.
+تطبيق PAXDOC ماسح مستندات ومدير ملفات PDF مصمم للعمل **على جهازك
+مباشرة**، مع استثناء اختياري واحد بيدك: النسخ الاحتياطي في iCloud.
 
 ## ما الذي نجمعه؟
 
@@ -74,11 +82,18 @@ _آخر تحديث: 25 ديسمبر 2026_
 ## مستنداتك
 
 - تُحفظ عمليات المسح والصور المستوردة وملفات PDF التي تنشئها داخل مساحة
-  التطبيق الخاصة على جهاز iPhone الخاص بك فقط.
+  التطبيق الخاصة على جهاز iPhone الخاص بك.
+- **النسخ الاحتياطي في iCloud اختياري:** إذا فعّلت «النسخ الاحتياطي في
+  iCloud الخاص بك» من الإعدادات، تُنسخ مستنداتك وبيانات فواتيرك المحفوظة
+  وتوقيعاتك وتذكيراتك إلى حساب iCloud **الخاص بك أنت** (خدمة Apple)
+  حتى ترجع إذا حذفت التطبيق وأعدت تثبيته. الخيار غير مفعّل افتراضياً،
+  والنسخة في حسابك وتخضع لسياسة خصوصية Apple، ولا خادم منّا ولا نستلمها
+  أبداً. إيقاف الخيار يوقف المزامنة، وزر «حذف نسخة iCloud» في الإعدادات
+  يحذف النسخة الاحتياطية. وبدون تفعيله، حذف التطبيق يحذف مستنداته نهائياً.
 - لا يغادر محتوى أي مستند جهازك إلا عندما تقوم **أنت** بمشاركته أو تصديره
   أو طباعته صراحةً (مثلاً عبر قائمة المشاركة في iOS).
-- حذف مستند من التطبيق يحذف ملفاته المخزّنة، وحذف التطبيق يحذف جميع
-  مستنداته.
+- حذف مستند نهائياً من التطبيق يحذف ملفاته المخزّنة، ونسخته في iCloud
+  أيضاً عند تفعيل النسخ الاحتياطي.
 
 ## الأذونات
 
@@ -99,7 +114,9 @@ _آخر تحديث: 25 ديسمبر 2026_
 
 ## التغييرات والتواصل
 
-إذا أضافت نسخة مستقبلية أي ميزة ترسل بيانات خارج الجهاز، فسيتم تحديث هذه
-السياسة وملصقات الخصوصية في متجر التطبيقات **قبل** إصدار تلك النسخة.
+النسخ الاحتياطي الاختياري في iCloud أعلاه هو الميزة الوحيدة خارج الجهاز،
+وهو موصوف بوضوح داخل التطبيق قبل تفعيله، والنسخة تذهب لحساب Apple الخاص
+بك أنت لا إلينا. وأي ميزة مستقبلية خارج الجهاز ستُحدِّث هذه السياسة
+وملصقات الخصوصية قبل إصدارها.
 
 للاستفسار: abotbr9@gmail.com
