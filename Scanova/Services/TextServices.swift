@@ -111,15 +111,17 @@ enum OCRService {
             .sorted { $0.rect.midY < $1.rect.midY }
         var rows: [[(text: String, rect: CGRect)]] = []
         for seg in clean {
-            if var last = rows.last,
-               let band = last.map(\.rect).reduce(nil, { (acc: CGRect?, r) in
-                   acc.map { $0.union(r) } ?? r }),
-               abs(seg.rect.midY - band.midY)
-                   < max(seg.rect.height, band.height) * 0.6 {
-                last.append(seg); rows[rows.count - 1] = last
-            } else {
-                rows.append([seg])
+            var joined = false
+            if var last = rows.last, let first = last.first {
+                var band = first.rect
+                for other in last.dropFirst() { band = band.union(other.rect) }
+                if abs(seg.rect.midY - band.midY)
+                    < max(seg.rect.height, band.height) * 0.6 {
+                    last.append(seg); rows[rows.count - 1] = last
+                    joined = true
+                }
             }
+            if !joined { rows.append([seg]) }
         }
         var out: [String] = []
         for row in rows {
