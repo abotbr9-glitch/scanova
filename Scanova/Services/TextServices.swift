@@ -1047,7 +1047,7 @@ struct ShieldEditState: Equatable {
 /// `key` is the canonical field (seller, vatNumber, total, …) when the
 /// label is recognised in Arabic or English; nil keeps the original label.
 struct InvoiceField: Identifiable, Codable, Hashable {
-    let id = UUID()
+    var id = UUID()
     var key: String?
     var label: String
     var value: String
@@ -1056,7 +1056,7 @@ struct InvoiceField: Identifiable, Codable, Hashable {
 /// Everything found on one page, in file order. Nothing is dropped:
 /// labelled lines become fields, every other line is kept verbatim.
 struct InvoicePageSection: Identifiable, Codable, Hashable {
-    let id = UUID()
+    var id = UUID()
     var pageNumber: Int
     var title: String?
     var fields: [InvoiceField] = []
@@ -1065,7 +1065,7 @@ struct InvoicePageSection: Identifiable, Codable, Hashable {
 
 /// One priced item row parsed from an invoice page.
 struct InvoiceItem: Identifiable, Codable, Hashable {
-    let id = UUID()
+    var id = UUID()
     var name: String
     var quantity: String?
     var unitPrice: String?
