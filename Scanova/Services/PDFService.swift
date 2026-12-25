@@ -299,14 +299,15 @@ enum PDFService {
             }
             for index in presentPages.sorted()
             where !hits.contains(where: { $0.pageIndex == index }) {
-                guard index < linesByPage.count, index < images.count else { continue }
+                guard index < linesByPage.count else { continue }
                 var placed = false
                 for line in linesByPage[index]
                 where SensitiveShield.lineContains(line.text, value: value)
                     && (!isShort || kinds.contains {
                         SensitiveShield.lineHasLabel(line.text, kind: $0) }) {
                     if let rect = await OCRService.croppedRect(
-                        of: value, in: line, image: images[index])
+                        of: value, in: line,
+                        image: pageImage(from: data, at: index, maxDimension: 1600) ?? UIImage())
                         ?? OCRService.rect(of: value, in: line) {
                         hits.append(LocatedRect(pageIndex: index, rect: rect))
                         placed = true
@@ -338,14 +339,14 @@ enum PDFService {
             // added as its own rect; dedupedRects drops it only if
             // it truly duplicates the text box.
             if needle.count <= 12 {
-                for (index, lines) in linesByPage.enumerated()
-                where index < images.count {
+                for (index, lines) in linesByPage.enumerated() {
                     for line in lines
                     where SensitiveShield.lineContains(line.text, value: value)
                         && kinds.contains(where: {
                             SensitiveShield.lineHasLabel(line.text, kind: $0) }) {
                         if let rect = await OCRService.croppedRect(
-                            of: value, in: line, image: images[index])
+                            of: value, in: line,
+                            image: pageImage(from: data, at: index, maxDimension: 1600) ?? UIImage())
                             ?? OCRService.rect(of: value, in: line),
                            SensitiveShield.isPlausible(rect, value: value) {
                             hits.append(LocatedRect(pageIndex: index, rect: rect))
