@@ -171,6 +171,7 @@ struct OCRView: View {
     @State private var confidence: Float = 0
     @State private var working = false
     @State private var loaded = false
+    @State private var initialText = ""
     @State private var search = ""
 
     var body: some View {
@@ -205,7 +206,7 @@ struct OCRView: View {
                 Button(l.s("إغلاق", "Close")) { dismiss() } } }
             .task { await load() }
             // Edits persist even if the user closes without tapping Save.
-            .onDisappear { if loaded { store.saveEditedOCRText(documentID, text) } }
+            .onDisappear { if loaded, text != initialText { store.saveEditedOCRText(documentID, text) } }
         }
     }
     private var entities: some View {
@@ -222,7 +223,7 @@ struct OCRView: View {
         guard let doc = store.documents.first(where: { $0.id == documentID }) else { return }
         // Edited text first, then stored extraction; OCR runs only once.
         if !doc.displayedOCRText.isEmpty {
-            text = doc.displayedOCRText; loaded = true; return
+            text = doc.displayedOCRText; initialText = text; loaded = true; return
         }
         working = true
         var parts: [String] = []; var conf: Float = 0
@@ -232,7 +233,7 @@ struct OCRView: View {
         }
         text = parts.joined(separator: "\n")
         confidence = parts.isEmpty ? 0 : conf / Float(parts.count)
-        working = false; loaded = true
+        working = false; initialText = text; loaded = true
         if !text.isEmpty { store.update(documentID) { $0.ocrText = text } }
     }
     private func exportTXT() {
