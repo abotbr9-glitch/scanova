@@ -759,9 +759,7 @@ enum PDFService {
         let renderer = UIGraphicsPDFRenderer(bounds: a4)
         return renderer.pdfData { ctx in
             for i in 0..<doc.pageCount {
-              autoreleasepool {
-                progress?(i + 1, doc.pageCount)
-                guard let page = doc.page(at: i) else { return }
+                guard let page = doc.page(at: i) else { continue }
                 ctx.beginPage()
                 let bounds = page.bounds(for: .mediaBox)
                 let scale = min(a4.width / bounds.width, a4.height / bounds.height)
