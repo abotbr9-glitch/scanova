@@ -519,4 +519,23 @@ final class DetectionEngineTests: XCTestCase {
         XCTAssertEqual(progress.last?.0, 50)
         XCTAssertEqual(progress.last?.1, 50)
     }
+
+    func testEditedOCRTextPersistsAndWinsOverReExtraction() throws {
+        var doc = ScanDocument(title: "Invoice", fileName: "a.pdf",
+                               ocrText: "Total: 5748.85 SAR")
+        doc.editedOCRText = "Total: 5748.85 SAR 73838837"
+        // Reopen shows the edited text, not a fresh extraction.
+        XCTAssertEqual(doc.displayedOCRText, "Total: 5748.85 SAR 73838837")
+        // Survives the index.json round-trip (Codable).
+        let data = try JSONEncoder().encode(doc)
+        let back = try JSONDecoder().decode(ScanDocument.self, from: data)
+        XCTAssertEqual(back.displayedOCRText, "Total: 5748.85 SAR 73838837")
+        // Old index.json without the new field still decodes.
+        var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        json.removeValue(forKey: "editedOCRText")
+        let old = try JSONDecoder().decode(
+            ScanDocument.self,
+            from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(old.displayedOCRText, "Total: 5748.85 SAR")
+    }
 }
