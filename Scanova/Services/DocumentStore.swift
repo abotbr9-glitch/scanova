@@ -110,7 +110,24 @@ final class DocumentStore: ObservableObject {
 
     /// Persist the user's edited OCR text for one document (index.json).
     func saveEditedOCRText(_ id: UUID, _ text: String) {
+        guard let doc = documents.first(where: { $0.id == id }) else { return }
+        // 1) Persist in index.json (reopening OCR shows it first).
         update(id) { $0.editedOCRText = text; $0.ocrText = text }
+        // 2) Write it INSIDE the PDF file itself as a visible page, so
+        //    reopening the file shows the user's writing. Skip only when
+        //    the file already carries exactly this edited text.
+        if let data = data(for: doc) {
+            let already = PDFService.extractText(from: data)
+            if !(already.contains(PDFService.editedTextMarker) && already.contains(text)),
+               let out = PDFService.withEditedTextPage(pdf: data, text: text) {
+                replacePDF(doc, with: out)
+            }
+        }
+        // 3) Read-back verification: index on disk must hold the edit.
+        if let raw = try? Data(contentsOf: indexURL),
+           !String(decoding: raw, as: UTF8.self).contains(text) {
+            save()
+        }
     }
 
     func update(_ id: UUID, _ mutate: (inout ScanDocument) -> Void) {
