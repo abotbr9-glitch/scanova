@@ -1,13 +1,13 @@
-# SCANOVA — Terms of Use
+# PAXDOC — Terms of Use
 
-_Last updated: [date to be set when published]_
+_Last updated: 25 December 2026_
 
-By using SCANOVA you agree to these terms and to Apple's standard Licensed
+By using PAXDOC you agree to these terms and to Apple's standard Licensed
 Application End User License Agreement (EULA), which also applies to this app.
 
 ## The app
 
-SCANOVA lets you scan documents with your iPhone camera, import images, and
+PAXDOC lets you scan documents with your iPhone camera, import images, and
 create and manage PDF files on your device. The app works offline and does
 not require an account.
 
@@ -21,7 +21,7 @@ not require an account.
 
 ## Subscriptions
 
-- SCANOVA offers auto-renewable subscriptions: **Plus** at 14.99 SAR/month
+- PAXDOC offers auto-renewable subscriptions: **Plus** at 14.99 SAR/month
   and **Pro** at 24.99 SAR/month, with yearly plans whose prices are shown in
   the app and on the App Store before purchase. Prices may vary by country
   and are confirmed by Apple at purchase.
@@ -43,8 +43,8 @@ not require an account.
 
 ## Limitations stated honestly
 
-- SCANOVA does not convert documents to editable Word or Excel files.
-- SCANOVA does not include an AI assistant or any online processing service.
+- PAXDOC does not convert documents to editable Word or Excel files.
+- PAXDOC does not include an AI assistant or any online processing service.
 - Scan and text-recognition quality depends on your device, lighting, and
   the original document; always check important documents after scanning.
 
@@ -61,27 +61,27 @@ the App Store listing before they take effect for new purchases/renewals.
 
 ## Contact
 
-[support email to be added before publication]
+abotbr9@gmail.com
 
 ---
 
-# شروط الاستخدام — SCANOVA
+# شروط الاستخدام — PAXDOC
 
-_آخر تحديث: [يُحدَّد التاريخ عند النشر]_
+_آخر تحديث: 25 ديسمبر 2026_
 
-باستخدامك تطبيق SCANOVA فأنت توافق على هذه الشروط وعلى اتفاقية ترخيص
+باستخدامك تطبيق PAXDOC فأنت توافق على هذه الشروط وعلى اتفاقية ترخيص
 المستخدم النهائي القياسية من Apple.
 
 ## التطبيق ومحتواك
 
-يتيح لك SCANOVA مسح المستندات بكاميرا iPhone واستيراد الصور وإنشاء ملفات
+يتيح لك PAXDOC مسح المستندات بكاميرا iPhone واستيراد الصور وإنشاء ملفات
 PDF وإدارتها على جهازك، دون اتصال بالإنترنت ودون حساب. مستنداتك ملك لك،
 وتُحفظ على جهازك ولا تُرفع إلينا. أنت مسؤول عن حقك في مسح المستندات
 ومشاركتها وعن الاحتفاظ بنسخ احتياطية؛ حذف التطبيق يحذف مستنداته المخزّنة.
 
 ## الاشتراكات
 
-- يوفر SCANOVA اشتراكات تتجدد تلقائياً: **Plus** بسعر 14.99 ريال/شهر
+- يوفر PAXDOC اشتراكات تتجدد تلقائياً: **Plus** بسعر 14.99 ريال/شهر
   و**Pro** بسعر 24.99 ريال/شهر، مع خطط سنوية تظهر أسعارها في التطبيق
   ومتجر التطبيقات قبل الشراء. قد تختلف الأسعار حسب الدولة ويؤكدها متجر
   التطبيقات عند الشراء.
@@ -94,8 +94,8 @@ PDF وإدارتها على جهازك، دون اتصال بالإنترنت و
 
 ## حدود موضّحة بصراحة
 
-- لا يحوّل SCANOVA المستندات إلى ملفات Word أو Excel قابلة للتحرير.
-- لا يتضمن SCANOVA مساعداً ذكياً ولا أي خدمة معالجة عبر الإنترنت.
+- لا يحوّل PAXDOC المستندات إلى ملفات Word أو Excel قابلة للتحرير.
+- لا يتضمن PAXDOC مساعداً ذكياً ولا أي خدمة معالجة عبر الإنترنت.
 - تعتمد جودة المسح والتعرّف على النص على جهازك والإضاءة والمستند الأصلي.
 
 ## إخلاء المسؤولية والتواصل
@@ -103,4 +103,4 @@ PDF وإدارتها على جهازك، دون اتصال بالإنترنت و
 يُقدَّم التطبيق "كما هو" دون ضمانات، في حدود ما يسمح به القانون، ولسنا
 مسؤولين عن فقدان المستندات أو البيانات؛ احتفظ بنسخ احتياطية خارج التطبيق.
 
-للاستفسار: [يُضاف بريد الدعم قبل النشر]
+للاستفسار: abotbr9@gmail.com

@@ -1,14 +1,14 @@
-# SCANOVA — Privacy Policy
+# PAXDOC — Privacy Policy
 
-_Last updated: [date to be set when published]_
+_Last updated: 25 December 2026_
 
-SCANOVA is a document scanner and PDF manager designed to work **offline, on
+PAXDOC is a document scanner and PDF manager designed to work **offline, on
 your device**. This policy explains what the app does and does not do with
 your information.
 
 ## What we collect
 
-**Nothing.** SCANOVA has no user accounts, no servers, no analytics, no
+**Nothing.** PAXDOC has no user accounts, no servers, no analytics, no
 advertising, and no third-party tracking SDKs. We do not collect, store, or
 receive your documents, images, or personal information.
 
@@ -28,7 +28,7 @@ receive your documents, images, or personal information.
 - **Photo library:** used only to import images you select, and to save page
   images you choose to export.
 - **Face ID:** if you enable the optional app lock, iOS performs the Face ID
-  check on your device. SCANOVA never receives or stores biometric data.
+  check on your device. PAXDOC never receives or stores biometric data.
 - **Notifications:** only local reminders you explicitly set. There is no
   push-notification server.
 
@@ -36,14 +36,14 @@ You can change any of these permissions at any time in iOS Settings.
 
 ## Purchases
 
-Subscriptions (SCANOVA Plus and SCANOVA Pro) are processed by Apple through
+Subscriptions (PAXDOC Plus and PAXDOC Pro) are processed by Apple through
 the App Store. We never see your payment details. The app only checks your
 subscription status on-device through Apple's StoreKit. Apple's handling of
 purchase data is covered by Apple's privacy policy.
 
 ## Children
 
-SCANOVA does not collect data from anyone, including children.
+PAXDOC does not collect data from anyone, including children.
 
 ## Changes
 
@@ -54,15 +54,15 @@ will be clearly described in the app.
 
 ## Contact
 
-Questions about this policy: [support email to be added before publication]
+Questions about this policy: abotbr9@gmail.com
 
 ---
 
-# سياسة الخصوصية — SCANOVA
+# سياسة الخصوصية — PAXDOC
 
-_آخر تحديث: [يُحدَّد التاريخ عند النشر]_
+_آخر تحديث: 25 ديسمبر 2026_
 
-تطبيق SCANOVA ماسح مستندات ومدير ملفات PDF مصمم للعمل **دون اتصال
+تطبيق PAXDOC ماسح مستندات ومدير ملفات PDF مصمم للعمل **دون اتصال
 بالإنترنت، على جهازك مباشرة**.
 
 ## ما الذي نجمعه؟
@@ -93,7 +93,7 @@ _آخر تحديث: [يُحدَّد التاريخ عند النشر]_
 
 ## المشتريات
 
-تتم معالجة الاشتراكات (SCANOVA Plus وSCANOVA Pro) بواسطة Apple عبر متجر
+تتم معالجة الاشتراكات (PAXDOC Plus وPAXDOC Pro) بواسطة Apple عبر متجر
 التطبيقات، ولا نطّلع على بيانات الدفع الخاصة بك. يتحقق التطبيق من حالة
 اشتراكك على الجهاز فقط عبر StoreKit.
 
@@ -102,4 +102,4 @@ _آخر تحديث: [يُحدَّد التاريخ عند النشر]_
 إذا أضافت نسخة مستقبلية أي ميزة ترسل بيانات خارج الجهاز، فسيتم تحديث هذه
 السياسة وملصقات الخصوصية في متجر التطبيقات **قبل** إصدار تلك النسخة.
 
-للاستفسار: [يُضاف بريد الدعم قبل النشر]
+للاستفسار: abotbr9@gmail.com
