@@ -64,6 +64,26 @@ enum PDFService {
         }
     }
 
+    /// Marker on the visible edited-text page appended by OCR save.
+    static let editedTextMarker = "SCANOVA-EDITED-TEXT"
+    /// Return the PDF with the user's edited OCR text written INSIDE the
+    /// file as a visible final page (replacing any previous edited page,
+    /// never accumulating). Reopening the file itself shows the writing.
+    static func withEditedTextPage(pdf data: Data, text: String) -> Data? {
+        guard let doc = PDFDocument(data: data) else { return nil }
+        while doc.pageCount > 1,
+              let last = doc.page(at: doc.pageCount - 1)?.string,
+              last.contains(editedTextMarker) {
+            doc.removePage(at: doc.pageCount - 1)
+        }
+        let pagePDF = makePDF(text: text, title: "\(editedTextMarker) النص المعدّل")
+        guard let pages = PDFDocument(data: pagePDF) else { return nil }
+        for i in 0..<pages.pageCount {
+            if let page = pages.page(at: i) { doc.insert(page, at: doc.pageCount) }
+        }
+        return doc.dataRepresentation()
+    }
+
     // MARK: Inspect
     static func pageCount(of data: Data) -> Int { PDFDocument(data: data)?.pageCount ?? 0 }
     static func extractText(from data: Data) -> String {
