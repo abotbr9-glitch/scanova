@@ -82,8 +82,10 @@ final class DocumentStore: ObservableObject {
         let localRoot = root
         Task { [weak self] in
             let result: Result<DocumentStore.Index, Error> = await Task.detached {
-                guard let cloudRoot = ICloudBackup.cloudRoot() else {
-                    return .failure(CocoaError(.fileNoSuchFile))
+                let resolved = ICloudBackup.resolveContainer()
+                guard let cloudRoot = resolved.root else {
+                    return .failure(NSError(domain: "PAXDOC.iCloud", code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: resolved.reason]))
                 }
                 do { return .success(try ICloudBackup.performSync(
                     localRoot: localRoot, cloudRoot: cloudRoot)) }
@@ -120,11 +122,10 @@ final class DocumentStore: ObservableObject {
                           self.icloudStatus == .pendingUpload else { return }
                     self.icloudStatus = uploaded ? .synced(Date()) : .pendingUpload
                 }
-            case .failure:
-                let reachable = await Task.detached {
-                    ICloudBackup.cloudRoot() != nil
-                }.value
-                self.icloudStatus = reachable ? .failed : .unavailable
+            case .failure(let error):
+                let reason = (error as NSError).localizedDescription
+                self.icloudStatus = (reason == "signed-out" || reason == "container-missing")
+                    ? .unavailable(reason) : .failed(reason)
             }
             if self.syncPending {
                 self.syncPending = false
