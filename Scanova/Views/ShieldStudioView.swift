@@ -617,9 +617,9 @@ private final class ShieldCanvasContentView: UIView {
         let zoom = max(superview?.transform.a ?? 1, 0.5)
         for region in c.regions {
             let r = denorm(region.rect)
-            // Semi-transparent: the value underneath stays visible
-            // while positioning; export still burns it opaque.
-            ctx.setFillColor(region.color.uiColor.withAlphaComponent(0.45).cgColor)
+            // Opaque solid fill in preview too: the value underneath
+            // is fully hidden, exactly as in the exported copy.
+            ctx.setFillColor(region.color.uiColor.withAlphaComponent(1).cgColor)
             ctx.fill(r)
             if c.selected.contains(region.id) {
                 ctx.setStrokeColor(UIColor.systemBlue.cgColor)
@@ -640,7 +640,7 @@ private final class ShieldCanvasContentView: UIView {
         }
         if let dragRect {
             let r = denorm(dragRect)
-            ctx.setFillColor(UIColor.black.withAlphaComponent(0.35).cgColor)
+            ctx.setFillColor(UIColor.black.withAlphaComponent(1).cgColor)
             ctx.fill(r)
             ctx.setStrokeColor(UIColor.systemBlue.cgColor)
             ctx.setLineWidth(1.5 / zoom)
