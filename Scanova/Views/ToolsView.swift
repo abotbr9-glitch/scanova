@@ -217,7 +217,7 @@ struct ConvertView: View {
 }
 
 private struct ActivityView: UIViewControllerRepresentable {
-    let items: [URL]
+    let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
@@ -619,6 +619,7 @@ struct InvoiceView: View {
     @State private var loading = false
     @State private var saved = false
     @State private var saveFailed = false
+    @State private var shareItems: [Any]?
     var body: some View {
         Form {
             Button { pickDoc = true } label: {
@@ -684,6 +685,7 @@ struct InvoiceView: View {
         .navigationTitle(l.s("استخراج بيانات فاتورة", "Invoice Extraction"))
         .safeAreaInset(edge: .bottom) {
             if data != nil {
+              HStack(spacing: 10) {
                 Button {
                     guard let data, let docID else { return }
                     if store.saveInvoice(data, for: docID) {
@@ -696,9 +698,24 @@ struct InvoiceView: View {
                         .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent)
+                Button {
+                    guard let data, let docID,
+                          let doc = store.documents.first(where: { $0.id == docID })
+                    else { return }
+                    shareItems = [invoiceShareText(data), store.fileURL(doc.fileName)]
+                } label: {
+                    Label(l.s("مشاركة", "Share"), systemImage: "square.and.arrow.up")
+                        .font(.headline).padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+              }
                 .padding(.horizontal).padding(.vertical, 8)
                 .background(.bar)
             }
+        }
+        .sheet(isPresented: Binding(get: { shareItems != nil },
+                                     set: { if !$0 { shareItems = nil } })) {
+            if let shareItems { ActivityView(items: shareItems) }
         }
         .alert(l.s("لم تُحفظ البيانات", "Data was not saved"), isPresented: $saveFailed) {
             Button(l.s("حسناً", "OK"), role: .cancel) {}
@@ -737,6 +754,21 @@ struct InvoiceView: View {
                 }
             }
         }
+    }
+    /// Professional plain-text summary shared with the PDF itself.
+    private func invoiceShareText(_ data: InvoiceData) -> String {
+        var lines = [l.s("بيانات فاتورة", "Invoice Details"), ""]
+        for field in data.summary {
+            lines.append("\(fieldLabel(field)): \(field.value)")
+        }
+        if !data.itemRows.isEmpty {
+            lines += ["", l.s("البنود:", "Items:")]
+            for item in data.itemRows {
+                lines.append("- \(item.name) — \(itemDetail(item))")
+            }
+        }
+        lines += ["", l.s("أُرسلت من تطبيق SCANOVA", "Sent from SCANOVA")]
+        return lines.joined(separator: "\n")
     }
     private func pageTitle(_ section: InvoicePageSection) -> String {
         var title = l.s("صفحة \(section.pageNumber)", "Page \(section.pageNumber)")
