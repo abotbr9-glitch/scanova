@@ -493,4 +493,30 @@ final class DetectionEngineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(recall, 0.9)
         XCTAssertGreaterThanOrEqual(precision, 0.8)
     }
+
+    func testLargeDocumentMemoryGuards() {
+        // 50-page save crashed: previews shrink, pages render one by one.
+        XCTAssertEqual(PDFService.previewMaxDimension(pageCount: 50), 800)
+        XCTAssertEqual(PDFService.previewMaxDimension(pageCount: 20), 1000)
+        XCTAssertEqual(PDFService.previewMaxDimension(pageCount: 5), 1400)
+        let pdf = PDFService.makePDF(images: (0..<50).map { _ in
+            UIGraphicsImageRenderer(size: CGSize(width: 200, height: 280)).image {
+                $0.cgContext.setFillColor(UIColor.white.cgColor)
+                $0.cgContext.fill(CGRect(x: 0, y: 0, width: 200, height: 280))
+            }
+        })
+        XCTAssertEqual(PDFService.pageCount(of: pdf), 50)
+        XCTAssertNotNil(PDFService.pageImage(from: pdf, at: 49, maxDimension: 800))
+        XCTAssertNil(PDFService.pageImage(from: pdf, at: 50, maxDimension: 800))
+        var progress: [(Int, Int)] = []
+        let out = PDFService.redactPermanent(
+            pdf: pdf,
+            rects: [.init(pageIndex: 49, rect: CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.05))],
+            progress: { progress.append(($0, $1)) })
+        XCTAssertNotNil(out)
+        XCTAssertEqual(PDFService.pageCount(of: out!), 50)
+        XCTAssertEqual(progress.count, 50)
+        XCTAssertEqual(progress.last?.0, 50)
+        XCTAssertEqual(progress.last?.1, 50)
+    }
 }

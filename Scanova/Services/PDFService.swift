@@ -77,6 +77,25 @@ enum PDFService {
         guard let doc = PDFDocument(data: data) else { return [] }
         return (0..<doc.pageCount).map { doc.page(at: $0)?.string ?? "" }
     }
+    /// Preview resolution shrinks for large documents so holding
+    /// every page preview cannot exhaust memory (50-page crash).
+    static func previewMaxDimension(pageCount: Int) -> CGFloat {
+        pageCount > 30 ? 800 : pageCount > 15 ? 1000 : 1400
+    }
+    /// Render ONE page. Large-document paths must use this inside
+    /// autoreleasepool instead of pageImages holding all pages.
+    static func pageImage(from data: Data, at index: Int,
+                          maxDimension: CGFloat) -> UIImage? {
+        guard let doc = PDFDocument(data: data),
+              index >= 0, index < doc.pageCount,
+              let page = doc.page(at: index) else { return nil }
+        let bounds = page.bounds(for: .mediaBox)
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = maxDimension / max(bounds.width, bounds.height)
+        return page.thumbnail(
+            of: CGSize(width: bounds.width * scale,
+                       height: bounds.height * scale), for: .mediaBox)
+    }
     static func pageImages(from data: Data, maxDimension: CGFloat = 1600) -> [UIImage] {
         guard let doc = PDFDocument(data: data) else { return [] }
         return (0..<doc.pageCount).compactMap { i in
@@ -232,10 +251,14 @@ enum PDFService {
     /// - Present but unplaced = missing; save is blocked upstream.
     static func locate(findings: [SensitiveFinding], in data: Data) async
         -> (located: [String: [LocatedRect]], missing: [String]) {
-        let images = pageImages(from: data, maxDimension: 2000)
         var linesByPage: [[OCRService.RecognizedLine]] = []
-        for image in images {
-            linesByPage.append(await OCRService.recognizeLines(image: image))
+        for i in 0..<pageCount(of: data) {
+            var lines: [OCRService.RecognizedLine] = []
+            if let image = autoreleasepool(invoking: {
+                pageImage(from: data, at: i, maxDimension: 1600) }) {
+                lines = await OCRService.recognizeLines(image: image)
+            }
+            linesByPage.append(lines)
         }
         let pageTexts: [String] = {
             guard let doc = PDFDocument(data: data) else { return [] }
@@ -350,7 +373,8 @@ enum PDFService {
     /// burned into the pixels over each value region, rebuilt as an
     /// image-only PDF with empty metadata. No text stream, no
     /// annotation, no removable layer survives.
-    static func redactPermanent(pdf: Data, rects: [LocatedRect]) -> Data? {
+    static func redactPermanent(pdf: Data, rects: [LocatedRect],
+                                progress: ((Int, Int) -> Void)? = nil) -> Data? {
         guard let doc = PDFDocument(data: pdf), doc.pageCount > 0 else { return nil }
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [
@@ -363,7 +387,9 @@ enum PDFService {
         let renderer = UIGraphicsPDFRenderer(bounds: a4, format: format)
         return renderer.pdfData { ctx in
             for i in 0..<doc.pageCount {
-                guard let page = doc.page(at: i) else { continue }
+              autoreleasepool {
+                progress?(i + 1, doc.pageCount)
+                guard let page = doc.page(at: i) else { return }
                 ctx.beginPage()
                 let bounds = page.bounds(for: .mediaBox)
                 let scale = min(a4.width / bounds.width, a4.height / bounds.height)
@@ -372,7 +398,7 @@ enum PDFService {
                                       width: bounds.width * scale,
                                       height: bounds.height * scale)
                 let thumb = page.thumbnail(
-                    of: CGSize(width: drawRect.width * 3, height: drawRect.height * 3),
+                    of: CGSize(width: drawRect.width * 2, height: drawRect.height * 2),
                     for: .mediaBox)
                 // Burn black into the raster itself before embedding.
                 let burned = UIGraphicsImageRenderer(size: thumb.size).image { c in
@@ -391,6 +417,7 @@ enum PDFService {
                    let img = UIImage(data: data) {
                     img.draw(in: drawRect)
                 } else { burned.draw(in: drawRect) }
+              }
             }
         }
     }
@@ -415,10 +442,11 @@ enum PDFService {
             return false
         }
         // Inside each burned region OCR must read nothing.
-        let images = pageImages(from: out, maxDimension: 2000)
         let origDoc = PDFDocument(data: original)
-        for r in rects where r.pageIndex < images.count {
-            guard let cg = images[r.pageIndex].cgImage else { continue }
+        for r in rects {
+            guard let cg = autoreleasepool(invoking: {
+                pageImage(from: out, at: r.pageIndex, maxDimension: 1600)?.cgImage
+            }) else { continue }
             // Map original-page-normalized rect into the A4 output page
             // (same aspect-fit math as redactPermanent).
             var frac = r.rect
@@ -493,8 +521,10 @@ enum PDFService {
         guard verifyRedacted(out, original: original, values: values)
         else { return nil }
         var repairs: [LocatedRect] = []
-        let images = pageImages(from: out, maxDimension: 2000)
-        for (index, image) in images.enumerated() {
+        for index in 0..<pageCount(of: out) {
+            guard let image = autoreleasepool(invoking: {
+                pageImage(from: out, at: index, maxDimension: 1600) })
+            else { continue }
             for line in await OCRService.recognizeLines(image: image) {
                 let lineNorm = SensitiveShield.normalizedForMatch(line.text)
                 for value in values {
@@ -531,8 +561,10 @@ enum PDFService {
         // unreadable; label-edge letters are not value leakage and
         // must not false-reject forever (2612240118).
         let origDoc = PDFDocument(data: original)
-        for r in rects where r.pageIndex < images.count {
-            guard let cg = images[r.pageIndex].cgImage else { continue }
+        for r in rects {
+            guard let cg = autoreleasepool(invoking: {
+                pageImage(from: out, at: r.pageIndex, maxDimension: 1600)?.cgImage
+            }) else { continue }
             var frac = r.rect
             if let bounds = origDoc?.page(at: r.pageIndex)?.bounds(for: .mediaBox),
                bounds.width > 0, bounds.height > 0 {
@@ -583,10 +615,11 @@ enum PDFService {
     /// still leaking after repair / structurally invalid.
     static func redactWithRepair(pdf: Data, values: [String],
                                  rects: [LocatedRect],
-                                 maxRounds: Int = 4) async -> Data? {
+                                 maxRounds: Int = 4,
+                                 progress: ((Int, Int) -> Void)? = nil) async -> Data? {
         var allRects = rects
         for round in 0...maxRounds {
-            guard let out = redactPermanent(pdf: pdf, rects: allRects)
+            guard let out = redactPermanent(pdf: pdf, rects: allRects, progress: progress)
             else { return nil }
             guard let repairs = await leakRepairRects(
                 out: out, original: pdf, values: values,
@@ -617,7 +650,10 @@ enum PDFService {
     /// OCR text per page, in order (invoice extraction keeps pages apart).
     static func ocrPageTexts(of data: Data) async -> [String] {
         var pages: [String] = []
-        for image in pageImages(from: data, maxDimension: 2000) {
+        for i in 0..<pageCount(of: data) {
+            guard let image = autoreleasepool(invoking: {
+                pageImage(from: data, at: i, maxDimension: 1600) })
+            else { pages.append(""); continue }
             let lines = await OCRService.recognizeLines(image: image)
             pages.append(lines.sorted { $0.rect.minY < $1.rect.minY }
                 .map(\.text).joined(separator: "\n"))
@@ -723,7 +759,9 @@ enum PDFService {
         let renderer = UIGraphicsPDFRenderer(bounds: a4)
         return renderer.pdfData { ctx in
             for i in 0..<doc.pageCount {
-                guard let page = doc.page(at: i) else { continue }
+              autoreleasepool {
+                progress?(i + 1, doc.pageCount)
+                guard let page = doc.page(at: i) else { return }
                 ctx.beginPage()
                 let bounds = page.bounds(for: .mediaBox)
                 let scale = min(a4.width / bounds.width, a4.height / bounds.height)

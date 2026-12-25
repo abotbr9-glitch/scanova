@@ -16,6 +16,7 @@ struct ShieldStudioView: View {
     @State private var color: ShieldColor = ShieldSessionStore.defaultColor
     @State private var zoomLevel: CGFloat = 1
     @State private var working = false
+    @State private var saveProgress: (Int, Int)?
     @State private var message: String?
     @State private var audit: [PrivacyIssue] = []
     @State private var exportedURL: URL?
@@ -40,7 +41,12 @@ struct ShieldStudioView: View {
             }
             if working {
                 HStack { ProgressView()
-                    Text(l.s("جارٍ الفحص…", "Scanning…")) }
+                    if let saveProgress {
+                        Text(l.s("جارٍ حفظ النسخة المحمية… صفحة \(saveProgress.0) من \(saveProgress.1)",
+                                 "Saving protected copy… page \(saveProgress.0) of \(saveProgress.1)"))
+                    } else {
+                        Text(l.s("جارٍ الفحص…", "Scanning…"))
+                    } }
             }
             if !pages.isEmpty {
                 toolbar
@@ -356,7 +362,7 @@ struct ShieldStudioView: View {
         suggestions = []; located = [:]; studio = ShieldStudioState()
         pageIndex = 0; audit = []; zoomLevel = 1
         guard let data = store.data(for: picked) else { return }
-        pages = PDFService.pageImages(from: data, maxDimension: 1400)
+        pages = PDFService.pageImages(from: data, maxDimension: PDFService.previewMaxDimension(pageCount: PDFService.pageCount(of: data)))
         let layer = PDFService.extractText(from: data)
         let ocr = await PDFService.ocrText(of: data)
         let text = [picked.ocrText, layer, ocr]
@@ -427,7 +433,7 @@ struct ShieldStudioView: View {
         let approved = suggestions.filter { $0.status == .approved }
         working = true
         Task {
-            defer { working = false }
+            defer { working = false; saveProgress = nil }
             var rects: [PDFService.LocatedRect] = studio.regions.map(\.locatedRect)
             var values: [String] = []
             for s in approved {
@@ -442,7 +448,10 @@ struct ShieldStudioView: View {
             // no text/OCR/annotation layer, empty metadata, then OCR
             // repair-loop verification. Original untouched.
             guard let out = await PDFService.redactWithRepair(
-                pdf: data, values: Array(Set(values)), rects: rects) else {
+                pdf: data, values: Array(Set(values)), rects: rects,
+                progress: { page, total in
+                    Task { @MainActor in saveProgress = (page, total) }
+                }) else {
                 message = l.s("فشل التحقق من النسخة المحمية، فلم تُحفظ.",
                               "Verification of the protected copy failed, so it was not saved.")
                 return
