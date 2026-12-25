@@ -1045,3 +1045,27 @@ final class MultiSelectMoveTests: XCTestCase {
         if let folder { store.deleteFolder(folder.id) }
     }
 }
+
+extension SensitiveShieldTests {
+    func testExpensesAggregation() {
+        func doc(_ seller: String, _ total: Double, _ remaining: String?, _ date: String) -> ScanDocument {
+            var d = ScanDocument(title: seller, fileName: "x.pdf")
+            var inv = InvoiceData(); inv.storeName = seller; inv.total = total
+            inv.invoiceNumber = "INV-\(seller)"; inv.dateText = date
+            if let remaining { inv.summary = [InvoiceField(key: "remaining", label: "Remaining", value: remaining)] }
+            d.savedInvoice = inv; return d
+        }
+        let now = ExpensesAggregator.parseDate("25/12/2026")!
+        let entries = ExpensesAggregator.entries(from: [
+            doc("A", 6900, "2900.00", "25/12/2026"),
+            doc("A", 100, nil, "01/12/2026"),
+            doc("B", 500, "0", "10/11/2026"),
+            ScanDocument(title: "none", fileName: "y.pdf")])
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(ExpensesAggregator.monthTotal(entries, now: now), 7000)
+        XCTAssertEqual(ExpensesAggregator.bySeller(entries).first?.seller, "A")
+        XCTAssertEqual(ExpensesAggregator.bySeller(entries).first?.total, 7000)
+        XCTAssertEqual(ExpensesAggregator.unpaid(entries).count, 1)
+        XCTAssertEqual(ExpensesAggregator.unpaid(entries).first?.remaining, 2900)
+    }
+}

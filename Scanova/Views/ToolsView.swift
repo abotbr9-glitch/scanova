@@ -17,6 +17,7 @@ struct ToolsView: View {
          Tool(id: "compare", title: l.s("مقارنة المستندات", "Compare Documents"), icon: "rectangle.split.2x1", tier: .pro),
          Tool(id: "shield", title: l.s("الدرع الذكي", "Sensitive Shield"), icon: "shield.lefthalf.filled", tier: .pro),
          Tool(id: "invoice", title: l.s("استخراج بيانات فاتورة", "Invoice Extraction"), icon: "receipt", tier: .pro),
+         Tool(id: "expenses", title: l.s("مصروفاتي", "My Expenses"), icon: "chart.pie.fill", tier: .pro),
          Tool(id: "create", title: l.s("إنشاء مستند", "Create Document"), icon: "doc.badge.plus", tier: .free),
          Tool(id: "signatures", title: l.s("توقيعاتي", "My Signatures"), icon: "signature", tier: .plus),
          Tool(id: "reminders", title: l.s("التذكيرات وانتهاء الوثائق", "Reminders & Expiry"), icon: "bell.badge", tier: .free)]
@@ -64,6 +65,7 @@ struct ToolsView: View {
         case "compare": CompareView(l: l)
         case "shield": ShieldStudioView(l: l)
         case "invoice": InvoiceView(l: l)
+        case "expenses": ExpensesView(l: l)
         case "create": CreateDocumentView(l: l)
         case "signatures": SignaturesView(l: l)
         default: RemindersView(l: l)
@@ -1000,5 +1002,97 @@ struct RemindersView: View {
             .sheet(isPresented: $pickDoc) {
                 DocumentPickerView(l: l, title: l.s("اختر مستنداً", "Choose Document")) { linkedDoc = $0 } }
         }
+    }
+}
+
+// MARK: - My Expenses
+struct ExpensesView: View {
+    let l: L
+    @EnvironmentObject var store: DocumentStore
+    @State private var shareItems: [Any]?
+    private var entries: [ExpenseEntry] { ExpensesAggregator.entries(from: store.documents) }
+    private func money(_ v: Double) -> String { String(format: "%.2f", v) }
+    var body: some View {
+        Form {
+            if entries.isEmpty {
+                Section { Text(l.s("لا فواتير محفوظة بعد. استخرج فاتورة واضغط «حفظ بيانات الفاتورة» وستظهر هنا.",
+                                   "No saved invoices yet. Extract an invoice and tap Save Invoice Data."))
+                    .foregroundStyle(.secondary) }
+            } else {
+                Section(l.s("مجموع هذا الشهر", "This month total")) {
+                    Text(money(ExpensesAggregator.monthTotal(entries))).font(.title.bold())
+                    Text(l.s("كل الفواتير المحفوظة: \(entries.count) — مجموعها \(money(entries.reduce(0){$0+$1.total}))",
+                             "All saved invoices: \(entries.count) — total \(money(entries.reduce(0){$0+$1.total}))"))
+                        .foregroundStyle(.secondary)
+                }
+                Section(l.s("حسب البائع", "By seller")) {
+                    ForEach(ExpensesAggregator.bySeller(entries), id: \.seller) { row in
+                        HStack { Text(row.seller); Spacer()
+                            Text("\(money(row.total)) (\(row.count))").bold() }
+                    }
+                }
+                let unpaid = ExpensesAggregator.unpaid(entries)
+                if !unpaid.isEmpty {
+                    Section(l.s("المتبقي غير المدفوع", "Unpaid remaining")) {
+                        ForEach(unpaid) { e in
+                            HStack { VStack(alignment: .leading) {
+                                Text(e.seller).bold()
+                                if let n = e.number { Text(n).font(.caption).foregroundStyle(.secondary) } }
+                                Spacer(); Text(money(e.remaining)).bold().foregroundStyle(.red) }
+                        }
+                        HStack { Text(l.s("مجموع المتبقي", "Total remaining")).bold(); Spacer()
+                            Text(money(unpaid.reduce(0){$0+$1.remaining})).bold() }
+                    }
+                }
+                Section(l.s("كل الفواتير", "All invoices")) {
+                    ForEach(entries) { e in
+                        HStack { VStack(alignment: .leading) {
+                            Text(e.seller).bold()
+                            Text(e.date.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption).foregroundStyle(.secondary) }
+                            Spacer(); Text(money(e.total)).bold() }
+                    }
+                }
+            }
+        }
+        .navigationTitle(l.s("مصروفاتي", "My Expenses"))
+        .safeAreaInset(edge: .bottom) {
+            if !entries.isEmpty {
+                Button { shareItems = [reportText(), makePDF()] } label: {
+                    Label(l.s("مشاركة التقرير (واتساب / PDF)", "Share report (WhatsApp / PDF)"),
+                          systemImage: "square.and.arrow.up")
+                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }.buttonStyle(.borderedProminent).padding(.horizontal)
+            }
+        }
+        .sheet(isPresented: Binding(get: { shareItems != nil },
+                                     set: { if !$0 { shareItems = nil } })) {
+            if let shareItems { ActivityView(items: shareItems) }
+        }
+    }
+    private func reportText() -> String {
+        var lines = [l.s("تقرير مصروفاتي", "My Expenses Report"), "",
+                     "\(l.s("مجموع هذا الشهر", "This month")): \(money(ExpensesAggregator.monthTotal(entries)))", "",
+                     l.s("حسب البائع:", "By seller:")]
+        for r in ExpensesAggregator.bySeller(entries) { lines.append("- \(r.seller): \(money(r.total)) (\(r.count))") }
+        let unpaid = ExpensesAggregator.unpaid(entries)
+        if !unpaid.isEmpty {
+            lines += ["", l.s("المتبقي غير المدفوع:", "Unpaid remaining:")]
+            for e in unpaid { lines.append("- \(e.seller) \(e.number ?? ""): \(money(e.remaining))") }
+        }
+        lines += ["", l.s("كل الفواتير:", "All invoices:")]
+        for e in entries { lines.append("- \(e.seller) \(e.number ?? ""): \(money(e.total))") }
+        return lines.joined(separator: "\n")
+    }
+    private func makePDF() -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("expenses.pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
+        let text = reportText()
+        try? renderer.writePDF(to: url) { ctx in
+            ctx.beginPage()
+            (text as NSString).draw(in: CGRect(x: 40, y: 40, width: 515, height: 762),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
+        }
+        return url
     }
 }

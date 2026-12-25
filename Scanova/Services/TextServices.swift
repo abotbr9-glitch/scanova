@@ -1260,7 +1260,7 @@ enum InvoiceExtractor {
         return out
     }
 
-    private static func amount(in value: String) -> Double? {
+    static func amountValue(_ value: String) -> Double? {
         let text = westernDigits(value)
         let nums = OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?"#, text)
         guard let last = nums.last else { return nil }
@@ -1385,8 +1385,8 @@ enum InvoiceExtractor {
         let cells = text.components(separatedBy: CharacterSet(charactersIn: "|\t"))
             .map { $0.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`"))) }.filter { !$0.isEmpty }
         if cells.count >= 2, let last = cells.last,
-           amount(in: last) != nil, last.range(of: money, options: .regularExpression) != nil {
-            let numbers = cells.dropFirst().filter { amount(in: $0) != nil }
+           amountValue( last) != nil, last.range(of: money, options: .regularExpression) != nil {
+            let numbers = cells.dropFirst().filter { amountValue( $0) != nil }
             return InvoiceItem(name: cells[0],
                                quantity: numbers.count >= 3 ? numbers[0] : nil,
                                unitPrice: numbers.count >= 3 ? numbers[1] : nil,
@@ -1517,8 +1517,8 @@ enum InvoiceExtractor {
             OCRService.matches(#"[A-Za-z0-9][A-Za-z0-9\-/]*"#, westernDigits($0.value)).first
         }
         data.dateText = byKey["date"].map { OCRService.dates(in: $0.value).first ?? $0.value }
-        data.total = byKey["total"].flatMap { amount(in: $0.value) }
-        data.tax = byKey["tax"].flatMap { amount(in: $0.value) }
+        data.total = byKey["total"].flatMap { amountValue($0.value) }
+        data.tax = byKey["tax"].flatMap { amountValue($0.value) }
         data.phone = byKey["phone"].map { OCRService.phones(in: westernDigits($0.value)).first ?? $0.value }
 
         // Items only from invoice pages' unlabelled lines.
@@ -1555,7 +1555,7 @@ enum InvoiceExtractor {
             // Priced labelled lines that are not money-summary fields
             // (e.g. "Laptops: 45000.00") are items too.
             for f in section.fields where f.key == nil || !skipKeys.contains(f.key!) {
-                if f.key == nil, amount(in: f.value) != nil,
+                if f.key == nil, amountValue( f.value) != nil,
                    f.value.range(of: #"\d+[.,]\d{2}"#, options: .regularExpression) != nil {
                     data.itemRows.append(InvoiceItem(name: f.label, quantity: nil,
                                                      unitPrice: nil, amount: f.value,
@@ -1565,5 +1565,48 @@ enum InvoiceExtractor {
         }
         data.items = data.itemRows.map { $0.raw }
         return data
+    }
+}
+
+// MARK: - My Expenses (from saved invoices, local only)
+struct ExpenseEntry: Identifiable {
+    var id: UUID; var seller: String; var number: String?
+    var date: Date; var total: Double; var remaining: Double
+}
+enum ExpensesAggregator {
+    static func entries(from docs: [ScanDocument]) -> [ExpenseEntry] {
+        docs.compactMap { doc in
+            guard let inv = doc.savedInvoice, let total = inv.total else { return nil }
+            let remaining = inv.summary.first { $0.key == "remaining" }
+                .flatMap { InvoiceExtractor.amountValue($0.value) } ?? 0
+            return ExpenseEntry(id: doc.id,
+                                seller: inv.storeName ?? inv.summary.first { $0.key == "seller" }?.value ?? "—",
+                                number: inv.invoiceNumber,
+                                date: parseDate(inv.dateText) ?? doc.createdAt,
+                                total: total, remaining: remaining)
+        }.sorted { $0.date > $1.date }
+    }
+    static func monthTotal(_ entries: [ExpenseEntry], now: Date = Date()) -> Double {
+        let cal = Calendar.current
+        return entries.filter { cal.isDate($0.date, equalTo: now, toGranularity: .month) }
+            .reduce(0) { $0 + $1.total }
+    }
+    static func bySeller(_ entries: [ExpenseEntry]) -> [(seller: String, total: Double, count: Int)] {
+        Dictionary(grouping: entries, by: \.seller)
+            .map { (seller: $0.key, total: $0.value.reduce(0) { $0 + $1.total }, count: $0.value.count) }
+            .sorted { $0.total > $1.total }
+    }
+    static func unpaid(_ entries: [ExpenseEntry]) -> [ExpenseEntry] {
+        entries.filter { $0.remaining > 0 }
+    }
+    static func parseDate(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let cleaned = String(text.prefix(10))
+        for fmt in ["dd/MM/yyyy", "yyyy-MM-dd", "dd-MM-yyyy", "MM/dd/yyyy"] {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = fmt
+            if let d = f.date(from: cleaned) { return d }
+        }
+        return nil
     }
 }
