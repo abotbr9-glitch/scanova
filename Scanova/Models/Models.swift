@@ -12,6 +12,16 @@ struct ScanDocument: Codable, Identifiable, Hashable {
     var createdAt = Date()
     var modifiedAt = Date()
     var ocrText: String = ""
+    /// Text the user edited in the OCR screen. Kept apart from the
+    /// extracted ocrText so re-OCR / PDF replacement can never erase
+    /// the user's edits; reopening always shows this first.
+    var editedOCRText: String?
+    /// What the OCR screen shows: the user's edited text if saved,
+    /// otherwise the extracted text.
+    var displayedOCRText: String {
+        if let editedOCRText, !editedOCRText.isEmpty { return editedOCRText }
+        return ocrText
+    }
     var notes: String = ""
     var expiryDate: Date?
     var pageCount: Int = 1
