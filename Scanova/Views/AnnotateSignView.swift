@@ -78,8 +78,8 @@ struct AnnotateView: View {
                     }
                 }.pickerStyle(.segmented)
                 Text(tool == .text
-                     ? l.s("المس الموضع واكتب النص، ثم اسحبه بإصبعك لأي مكان، وقرّب أو بعّد إصبعين أو اسحب مقبض الزاوية لتكبيره وتصغيره.",
-                           "Tap a spot and type, then drag the text anywhere with your finger. Pinch or drag the corner handle to resize it.")
+                     ? l.s("المس الموضع واكتب النص، ثم اسحبه بإصبعك لأي مكان، وكبّره وصغّره بدقة بزرّي تكبير وتصغير.",
+                           "Tap a spot and type, then drag the text anywhere with your finger. Use the Bigger and Smaller buttons to resize it precisely.")
                      : l.s("المس الموضع على الصفحة لوضع العنصر. تُدمج العناصر في الملف عند الحفظ.",
                            "Tap a spot on the page to place the element. Elements are flattened into the file on save."))
                     .font(.caption).foregroundStyle(.secondary)
@@ -102,6 +102,27 @@ struct AnnotateView: View {
                                                           lineWidth: textColor == choice ? 2 : 1))
                             }.buttonStyle(.plain)
                         }
+                        Spacer()
+                    }
+                    // Size buttons OUTSIDE the text box, as requested:
+                    // precise fixed steps instead of pinching the box.
+                    HStack(spacing: 10) {
+                        Text(l.s("حجم النص:", "Text size:")).font(.subheadline)
+                        Button { stepSelectedText(by: -2) } label: {
+                            Label(l.s("تصغير", "Smaller"), systemImage: "minus.circle")
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(Color.secondary.opacity(0.2))
+                                .clipShape(Capsule())
+                        }.buttonStyle(.plain).disabled(selectedTextSize == nil)
+                        if let size = selectedTextSize {
+                            Text("\(Int(size.rounded()))").font(.subheadline).monospacedDigit()
+                        }
+                        Button { stepSelectedText(by: 2) } label: {
+                            Label(l.s("تكبير", "Bigger"), systemImage: "plus.circle")
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(Color.secondary.opacity(0.2))
+                                .clipShape(Capsule())
+                        }.buttonStyle(.plain).disabled(selectedTextSize == nil)
                         Spacer()
                     }
                 }
@@ -200,6 +221,23 @@ struct AnnotateView: View {
                        y: min(max(0, rect.minY), max(0, 1 - h)),
                        width: w, height: h), size)
     }
+    /// Precise fixed-step resize for the external تكبير/تصغير buttons.
+    static func steppedText(rect: CGRect, size: CGFloat,
+                            delta: CGFloat) -> (rect: CGRect, size: CGFloat) {
+        resizedText(rect: rect, startSize: size,
+                    factor: (size + delta) / max(1, size))
+    }
+    private var selectedTextSize: CGFloat? {
+        guard let i = selectedIndex, overlays.indices.contains(i),
+              case .text(_, _, let size) = overlays[i].kind else { return nil }
+        return size
+    }
+    private func stepSelectedText(by delta: CGFloat) {
+        guard let i = selectedIndex, overlays.indices.contains(i),
+              case .text(_, _, let size) = overlays[i].kind else { return }
+        let stepped = Self.steppedText(rect: overlays[i].rect, size: size, delta: delta)
+        setText(at: i, rect: stepped.rect, size: stepped.size)
+    }
     private func applyTextColor(_ choice: TextColorChoice) {
         textColor = choice
         guard let i = selectedIndex, overlays.indices.contains(i),
@@ -249,7 +287,7 @@ struct AnnotateView: View {
                                 .foregroundStyle(.white))
                             .offset(x: 11, y: 11)
                             .highPriorityGesture(
-                                DragGesture(minimumDistance: 0)
+                                DragGesture(minimumDistance: 0, coordinateSpace: .global)
                                     .onChanged { value in
                                         if handleStartSize == nil {
                                             handleStartSize = size
@@ -273,10 +311,14 @@ struct AnnotateView: View {
                 }
                 .frame(width: r.width, height: r.height)
                 .contentShape(Rectangle())
+                // GLOBAL coordinates: with the default local space the
+                // translation is measured inside the moving box itself,
+                // so every move shifts the reference and the text
+                // shudders under the finger. Global space tracks 1:1.
                 .highPriorityGesture(
-                    DragGesture(minimumDistance: 0)
+                    DragGesture(minimumDistance: 0, coordinateSpace: .global)
                         .onChanged { value in
-                            selectedIndex = index
+                            if selectedIndex != index { selectedIndex = index }
                             if dragStartRect == nil { dragStartRect = overlay.rect }
                             guard let start = dragStartRect else { return }
                             overlays[index].rect = Self.movedRect(
@@ -288,7 +330,7 @@ struct AnnotateView: View {
                 .simultaneousGesture(
                     MagnificationGesture()
                         .onChanged { value in
-                            selectedIndex = index
+                            if selectedIndex != index { selectedIndex = index }
                             if pinchStartSize == nil {
                                 pinchStartSize = size; pinchStartRect = overlay.rect
                             }
@@ -303,6 +345,7 @@ struct AnnotateView: View {
             case .image, .redaction: Rectangle().fill(Color.black).frame(width: r.width, height: r.height)
             }
         }.position(x: r.midX, y: r.midY)
+        .transaction { $0.animation = nil }  // no implicit animation while dragging
     }
     private func place() {
         switch tool {
