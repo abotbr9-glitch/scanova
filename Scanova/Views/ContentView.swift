@@ -6,6 +6,7 @@ struct ContentView: View {
     @AppStorage("scanova.language") private var language = "ar"
     @AppStorage("scanova.onboarded") private var onboarded = false
     @AppStorage(ICloudBackup.noticeShownKey) private var icloudNoticeShown = false
+    @AppStorage(ICloudBackup.choiceMadeKey) private var icloudChoiceMade = false
     @State private var tab = 0
     @State private var showScanner = false
     @State private var splashDone = false
@@ -50,8 +51,8 @@ struct ContentView: View {
             ScannerFlowView(l: l)
         }
         .sheet(isPresented: Binding(
-            get: { onboarded && !icloudNoticeShown },
-            set: { if !$0 { icloudNoticeShown = true } })) {
+            get: { onboarded && !icloudChoiceMade },
+            set: { _ in })) {
             ICloudNoticeView(l: l) { icloudNoticeShown = true }
         }
     }
@@ -76,6 +77,7 @@ struct SplashView: View {
 struct OnboardingView: View {
     let l: L; var done: () -> Void
     @EnvironmentObject var store: DocumentStore
+    @AppStorage(ICloudBackup.choiceMadeKey) private var choiceMade = false
     @State private var page = 0
     private var slides: [(String, String, String)] {
         [( "doc.viewfinder", l.s("امسح مستنداتك باحترافية", "Scan professionally"),
@@ -89,49 +91,37 @@ struct OnboardingView: View {
                "Organize, search and get reminders — no account, no internet needed."))]
     }
     var body: some View {
-        VStack(spacing: 24) {
-            TabView(selection: $page) {
-                ForEach(Array(slides.enumerated()), id: \.offset) { i, slide in
-                    VStack(spacing: 18) {
-                        Image(systemName: slide.0).font(.system(size: 76)).foregroundStyle(Theme.navy)
-                        Text(slide.1).font(.title.bold()).multilineTextAlignment(.center)
-                        Text(slide.2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }.padding(32).tag(i)
-                }
-                // Final slide: the iCloud choice, impossible to miss.
-                ScrollView {
-                    VStack(spacing: 18) {
-                        Image(systemName: "icloud.fill")
-                            .font(.system(size: 64)).foregroundStyle(Theme.navy)
-                        Text(l.s("احمِ ملفاتك من الحذف", "Protect your files from deletion"))
-                            .font(.title.bold()).multilineTextAlignment(.center)
-                        if store.hasCloudBackup && !store.icloudEnabled {
-                            Text(l.s("وجدنا نسخة احتياطية سابقة في iCloud الخاص بك. فعّل الخيار التالي لاسترجاع ملفاتك.",
-                                     "We found an earlier backup in your iCloud. Turn on the option below to bring your files back."))
-                                .font(.subheadline.bold()).foregroundStyle(.green)
-                                .multilineTextAlignment(.center)
-                        }
-                        ICloudBackupCard(l: l)
-                            .padding(16)
-                            .background(RoundedRectangle(cornerRadius: 16)
-                                .fill(Color.secondary.opacity(0.08)))
-                    }.padding(24)
-                }.tag(3)
-            }.tabViewStyle(.page)
-            PrimaryButton(title: page == 3 ? l.s("ابدأ الآن", "Get Started") : l.s("التالي", "Next"),
-                          icon: "arrow.forward") {
-                if page < 3 { withAnimation { page += 1 } } else { done() }
-            }.padding(.horizontal, 24)
-            Button(l.s("تخطي", "Skip")) { done() }.foregroundStyle(.secondary)
-                .padding(.bottom, 16)
+        // FIRST and unmissable: the iCloud choice. There is no skip:
+        // the user must explicitly choose ON or OFF, with the
+        // consequence of each spelled out, before entering the app.
+        if !choiceMade {
+            ICloudChoiceView(l: l) { }
+        } else {
+            VStack(spacing: 24) {
+                TabView(selection: $page) {
+                    ForEach(Array(slides.enumerated()), id: \.offset) { i, slide in
+                        VStack(spacing: 18) {
+                            Image(systemName: slide.0).font(.system(size: 76)).foregroundStyle(Theme.navy)
+                            Text(slide.1).font(.title.bold()).multilineTextAlignment(.center)
+                            Text(slide.2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }.padding(32).tag(i)
+                    }
+                }.tabViewStyle(.page)
+                PrimaryButton(title: page == 2 ? l.s("ابدأ الآن", "Get Started") : l.s("التالي", "Next"),
+                              icon: "arrow.forward") {
+                    if page < 2 { withAnimation { page += 1 } } else { done() }
+                }.padding(.horizontal, 24)
+                    .padding(.bottom, 16)
+            }
         }
     }
 }
 
 
-/// One-time, unmissable notice: deleting the app deletes local files
-/// unless the optional iCloud backup (user's own account) is on.
-struct ICloudNoticeView: View {
+/// The mandatory first choice: backup ON or OFF, each with its plain
+/// consequence. No skip, no dismiss. If a previous backup is detected
+/// (reinstall), a prominent restore button appears at the top.
+struct ICloudChoiceView: View {
     let l: L
     var done: () -> Void
     @EnvironmentObject var store: DocumentStore
@@ -139,22 +129,64 @@ struct ICloudNoticeView: View {
         ScrollView {
             VStack(spacing: 20) {
                 Image(systemName: "icloud.fill")
-                    .font(.system(size: 60)).foregroundStyle(Theme.navy)
-                Text(l.s("انتبه: ملفاتك قد تُحذف مع التطبيق",
-                         "Important: your files can be deleted with the app"))
+                    .font(.system(size: 64)).foregroundStyle(Theme.navy)
+                Text(l.s("قبل أن تبدأ: اختر مصير ملفاتك",
+                         "Before you start: choose what happens to your files"))
                     .font(.title2.bold()).multilineTextAlignment(.center)
-                Text(l.s("إذا حذفت PAXDOC تُحذف مستنداته معه نهائياً. فعّل النسخ الاحتياطي الاختياري في iCloud الخاص بك حتى ترجع ملفاتك بعد إعادة التثبيت. النسخة في حسابك أنت، ولا خادم منّا ولا نستلم ملفاتك.",
-                         "If you delete PAXDOC, its documents are deleted with it permanently. Turn on the optional backup to your own iCloud so your files return after reinstalling. The copy lives in your account; we have no server and never receive your files."))
-                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                ICloudBackupCard(l: l)
+                if store.hasCloudBackup && !store.icloudEnabled {
+                    VStack(spacing: 10) {
+                        Text(l.s("وجدنا نسخة احتياطية سابقة لملفاتك في iCloud الخاص بك.",
+                                 "We found an earlier backup of your files in your iCloud."))
+                            .font(.headline).foregroundStyle(.green)
+                            .multilineTextAlignment(.center)
+                        PrimaryButton(title: l.s("استرجاع ملفاتي من iCloud",
+                                                 "Restore my files from iCloud"),
+                                      icon: "icloud.and.arrow.down.fill") {
+                            store.restoreFromICloud(); done()
+                        }
+                    }
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 16)
-                        .fill(Color.secondary.opacity(0.08)))
-                PrimaryButton(title: l.s("فهمت، أكمل", "Got it, continue"),
-                              icon: "checkmark") { done() }
+                        .fill(Color.green.opacity(0.12)))
+                }
+                PrimaryButton(title: l.s("فعّل النسخ الاحتياطي في iCloud (موصى به)",
+                                         "Turn on iCloud backup (recommended)"),
+                              icon: "checkmark.shield.fill") {
+                    store.setICloudEnabled(true); done()
+                }
+                Text(l.s("مفعّل: ملفاتك تُنسخ إلى iCloud الخاص بك، وإذا حذفت التطبيق وأعدت تثبيته ترجع ملفاتك. النسخة في حسابك أنت، ولا خادم منّا ولا نستلم ملفاتك.",
+                         "On: your files are copied to your own iCloud, and if you delete and reinstall the app your files come back. The copy is in your account; we have no server and never receive your files."))
+                    .font(.subheadline).foregroundStyle(.green)
+                    .multilineTextAlignment(.center)
+                Button {
+                    store.setICloudEnabled(false); done()
+                } label: {
+                    Label(l.s("بدون نسخ احتياطي — أفهم أن ملفاتي تُحذف نهائياً إذا حذفت التطبيق",
+                              "No backup — I understand my files are deleted permanently if I delete the app"),
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity).padding(.vertical, 14)
+                        .background(RoundedRectangle(cornerRadius: 16)
+                            .stroke(Theme.danger, lineWidth: 2))
+                        .foregroundStyle(Theme.danger)
+                }
+                Text(l.s("يمكنك تغيير هذا الاختيار أي وقت من الإعدادات.",
+                         "You can change this choice anytime in Settings."))
+                    .font(.caption).foregroundStyle(.secondary)
             }.padding(24)
         }
+        .onAppear { store.refreshCloudBackupDetection() }
         .interactiveDismissDisabled()
+    }
+}
+
+/// One-time, unmissable notice for existing users who never made the
+/// explicit choice: same mandatory ON/OFF decision, no skip.
+struct ICloudNoticeView: View {
+    let l: L
+    var done: () -> Void
+    var body: some View {
+        ICloudChoiceView(l: l, done: done)
     }
 }
 

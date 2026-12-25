@@ -38,15 +38,16 @@ final class DocumentStore: ObservableObject {
             folders = defaultCategories.map { DocFolder(name: $0) }
             save()
         }
-        // Restore/merge from the user's iCloud on launch when enabled,
-        // and detect an existing backup after a reinstall so onboarding
-        // can offer to bring the files back.
-        Task { [weak self] in
-            let exists = await Task.detached { ICloudBackup.hasCloudBackup() }.value
+        // Detect an existing backup after a reinstall regardless of the
+        // toggle (the toggle resets to off on reinstall, so gating
+        // detection on it hid the restore offer exactly when it was
+        // needed). NSMetadataQuery sees not-yet-downloaded backups.
+        ICloudBackup.detectCloudBackup { [weak self] exists in
             guard let self else { return }
             self.hasCloudBackup = exists
             if self.icloudEnabled { self.syncICloudNow() }
         }
+        if icloudEnabled { syncICloudNow() }
     }
 
     // MARK: iCloud backup
@@ -54,7 +55,21 @@ final class DocumentStore: ObservableObject {
     func setICloudEnabled(_ on: Bool) {
         icloudEnabled = on
         UserDefaults.standard.set(on, forKey: ICloudBackup.enabledKey)
+        UserDefaults.standard.set(true, forKey: ICloudBackup.choiceMadeKey)
         if on { syncICloudNow() } else { icloudStatus = .off }
+    }
+
+    /// Explicit restore: turn backup on and merge the iCloud copy back
+    /// in now. Offered prominently whenever a previous backup is
+    /// detected, even while the toggle is off (fresh reinstall).
+    func restoreFromICloud() { setICloudEnabled(true) }
+
+    /// Re-run backup detection (e.g. when the choice screen appears,
+    /// in case iCloud materialized the container after launch).
+    func refreshCloudBackupDetection() {
+        ICloudBackup.detectCloudBackup { [weak self] exists in
+            if exists { self?.hasCloudBackup = true }
+        }
     }
 
     /// Merge with iCloud now (restore + upload). A failure only changes
@@ -84,7 +99,27 @@ final class DocumentStore: ObservableObject {
                 self.reminders = merged.reminders
                 self.deletedIDs = merged.deletedIDs ?? []
                 self.hasCloudBackup = true
-                self.icloudStatus = .synced(Date())
+                // Do not claim "backed up" until iCloud confirms the
+                // upload finished: writing into the container is local
+                // first, and deleting the app before the upload ends
+                // can still lose the copy.
+                self.icloudStatus = .pendingUpload
+                Task { [weak self] in
+                    let uploaded = await Task.detached { () -> Bool in
+                        guard let cloudRoot = ICloudBackup.cloudRoot()
+                        else { return false }
+                        for _ in 0..<150 {   // up to ~5 minutes
+                            if ICloudBackup.allUploaded(cloudRoot: cloudRoot) {
+                                return true
+                            }
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        }
+                        return ICloudBackup.allUploaded(cloudRoot: cloudRoot)
+                    }.value
+                    guard let self, self.icloudEnabled,
+                          self.icloudStatus == .pendingUpload else { return }
+                    self.icloudStatus = uploaded ? .synced(Date()) : .pendingUpload
+                }
             case .failure:
                 let reachable = await Task.detached {
                     ICloudBackup.cloudRoot() != nil
@@ -112,8 +147,11 @@ final class DocumentStore: ObservableObject {
 
     private func scheduleICloudSync() {
         guard icloudEnabled else { return }
+        // Show "backing up" immediately so the status never claims a
+        // completed backup for a file that was just added.
+        if icloudStatus != .syncing { icloudStatus = .syncing }
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 500_000_000)
             self?.syncICloudNow()
         }
     }

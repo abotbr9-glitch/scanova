@@ -135,6 +135,23 @@ struct ICloudBackupCard: View {
                     .font(.subheadline).foregroundStyle(Theme.danger)
             }
             statusLine
+            if store.hasCloudBackup && !store.icloudEnabled {
+                PrimaryButton(title: l.s("استرجاع ملفاتي من iCloud",
+                                         "Restore my files from iCloud"),
+                              icon: "icloud.and.arrow.down.fill") {
+                    store.restoreFromICloud()
+                }
+            }
+            if store.icloudEnabled && store.icloudStatus != .syncing {
+                Button {
+                    store.syncICloudNow()
+                } label: {
+                    Label(l.s("انسخ الآن وتحقق من الاكتمال",
+                              "Back up now and verify completion"),
+                          systemImage: "icloud.and.arrow.up.fill")
+                        .font(.subheadline.bold())
+                }
+            }
             if store.hasCloudBackup {
                 Button(role: .destructive) { confirmDelete = true } label: {
                     Label(l.s("حذف نسخة iCloud", "Delete the iCloud copy"),
@@ -161,11 +178,17 @@ struct ICloudBackupCard: View {
         case .syncing:
             HStack(spacing: 8) {
                 ProgressView()
-                Text(l.s("جارٍ النسخ إلى iCloud…", "Backing up to iCloud…"))
+                Text(l.s("جارٍ النسخ إلى iCloud… لا تحذف التطبيق حتى يظهر «اكتمل النسخ».",
+                         "Backing up to iCloud… do not delete the app until it says the backup is complete."))
                     .font(.caption).foregroundStyle(.secondary)
             }
+        case .pendingUpload:
+            Label(l.s("الرفع إلى iCloud لم يكتمل بعد — لا تحذف التطبيق الآن. اتصل بالإنترنت وانتظر حتى يظهر «اكتمل النسخ».",
+                      "Upload to iCloud has not finished yet — do not delete the app now. Connect to the internet and wait until it says the backup is complete."),
+                  systemImage: "exclamationmark.icloud.fill")
+                .font(.caption.bold()).foregroundStyle(Theme.warning)
         case .synced(let date):
-            Label(l.s("آخر نسخ ناجح: ", "Last successful backup: ")
+            Label(l.s("اكتمل النسخ إلى iCloud: ", "Backup to iCloud complete: ")
                   + date.formatted(date: .abbreviated, time: .shortened),
                   systemImage: "icloud.and.arrow.up.fill")
                 .font(.caption).foregroundStyle(.secondary)

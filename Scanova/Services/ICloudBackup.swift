@@ -6,6 +6,10 @@ import Foundation
 enum ICloudStatus: Equatable {
     case off
     case syncing
+    /// Written into the iCloud container but the upload to Apple's
+    /// servers has not finished yet: deleting the app now can still
+    /// lose the copy, and the UI must say so plainly.
+    case pendingUpload
     case synced(Date)
     case unavailable   // no iCloud account / container not reachable
     case failed        // sync error; local files are untouched
@@ -15,6 +19,9 @@ enum ICloudBackup {
     static let containerID = "iCloud.com.sultan509.scanova"
     static let enabledKey = "scanova.icloudBackup"
     static let noticeShownKey = "scanova.icloudNoticeShown"
+    /// Set only when the user explicitly chose ON or OFF on the
+    /// first, unmissable choice screen. No skip path sets it.
+    static let choiceMadeKey = "scanova.icloudChoiceMade"
 
     /// The backup folder inside the user's iCloud container, or nil when
     /// iCloud is unavailable (signed out, disabled, or no entitlement).
@@ -34,6 +41,72 @@ enum ICloudBackup {
         // Not-yet-downloaded placeholder: .index.json.icloud
         let placeholder = root.appendingPathComponent(".index.json.icloud")
         return FileManager.default.fileExists(atPath: placeholder.path)
+    }
+
+    /// Reliable backup detection after a reinstall. A plain file check
+    /// misses a backup whose files iCloud has not materialized on this
+    /// device yet, so also run an NSMetadataQuery over the container
+    /// (it sees not-yet-downloaded items) regardless of the toggle.
+    /// Calls back on the main queue; true as soon as the backup index
+    /// is seen, false after the timeout.
+    static func detectCloudBackup(timeout: TimeInterval = 10,
+                                  completion: @escaping (Bool) -> Void) {
+        if hasCloudBackup() { completion(true); return }
+        let query = NSMetadataQuery()
+        query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+        query.predicate = NSPredicate(format: "%K == %@",
+                                      NSMetadataItemFSNameKey, "index.json")
+        var finished = false
+        var observer: NSObjectProtocol?
+        func finish(_ found: Bool) {
+            guard !finished else { return }
+            finished = true
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            query.stop()
+            completion(found)
+        }
+        func scan() -> Bool {
+            for case let item as NSMetadataItem in query.results {
+                guard let path = item.value(forAttribute: NSMetadataItemPathKey) as? String
+                else { continue }
+                if path.contains("PAXDOCBackup/index.json") { return true }
+            }
+            return hasCloudBackup()
+        }
+        observer = NotificationCenter.default.addObserver(
+            forName: .NSMetadataQueryDidUpdate, object: query, queue: .main) { _ in
+            if scan() { finish(true) }
+        }
+        NotificationCenter.default.addObserver(
+            forName: .NSMetadataQueryDidFinishGathering, object: query,
+            queue: .main) { _ in
+            if scan() { finish(true) }
+        }
+        query.start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+            finish(scan())
+        }
+    }
+
+    /// True only when every file in the cloud backup folder has
+    /// actually finished uploading to iCloud (not merely been written
+    /// into the local container). Non-ubiquitous files count as not
+    /// uploaded.
+    static func allUploaded(cloudRoot: URL) -> Bool {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: cloudRoot.path),
+              !names.isEmpty else { return false }
+        for name in names where !name.hasPrefix(".") {
+            let url = cloudRoot.appendingPathComponent(name)
+            guard let values = try? url.resourceValues(forKeys: [
+                .isUbiquitousItemKey, .ubiquitousItemIsUploadingKey,
+                .ubiquitousItemUploadingErrorKey]),
+                  values.isUbiquitousItem == true,
+                  values.ubiquitousItemIsUploading != true,
+                  values.ubiquitousItemUploadingError == nil
+            else { return false }
+        }
+        return true
     }
 
     // MARK: Merge (pure, unit-tested)

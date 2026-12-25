@@ -1192,6 +1192,18 @@ final class ICloudBackupTests: XCTestCase {
         XCTAssertEqual(merged.documents.first?.folderID, merged.folders.first?.id)
     }
 
+    func testAllUploadedFalseForNonUbiquitousFiles() throws {
+        // A folder that is not in iCloud must never report "uploaded":
+        // the UI relies on this to avoid claiming a completed backup.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertFalse(ICloudBackup.allUploaded(cloudRoot: dir))
+        try Data("{}".utf8).write(to: dir.appendingPathComponent("index.json"))
+        XCTAssertFalse(ICloudBackup.allUploaded(cloudRoot: dir))
+    }
+
     func testOldIndexWithoutDeletedIDsDecodes() throws {
         let json = #"{"documents":[],"folders":[],"signatures":[],"reminders":[]}"#
         let index = try JSONDecoder().decode(
