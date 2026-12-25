@@ -49,7 +49,7 @@ cert_id = cert["data"]["id"]; cert_der = base64.b64decode(cert["data"]["attribut
 open(f"{tmp}/dist.cer","wb").write(cert_der)
 subprocess.run(["openssl","x509","-inform","DER","-in",f"{tmp}/dist.cer","-out",f"{tmp}/dist.pem"],check=True)
 subprocess.run(["openssl","pkcs12","-export","-inkey",f"{tmp}/dist.key","-in",f"{tmp}/dist.pem",
-                "-out",f"{tmp}/dist.p12","-passout","pass:ci"],check=True,capture_output=True)
+                "-out",f"{tmp}/dist.p12","-passout","pass:ci","-legacy"],check=True,capture_output=True)
 
 st, bids = api("GET","/v1/bundleIds?filter[identifier]=com.sultan509.scanova")
 assert st == 200 and bids["data"], f"bundleId {st} {bids}"
