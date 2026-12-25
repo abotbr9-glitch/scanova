@@ -192,14 +192,19 @@ struct ICloudBackupCard: View {
                   + date.formatted(date: .abbreviated, time: .shortened),
                   systemImage: "icloud.and.arrow.up.fill")
                 .font(.caption).foregroundStyle(.secondary)
-        case .unavailable:
-            Label(l.s("iCloud غير متاح: سجّل دخولك بحساب Apple وفعّل iCloud Drive من إعدادات iPhone، ثم أعد المحاولة. ملفاتك على الجهاز لم تُمس.",
-                      "iCloud unavailable: sign in with your Apple Account and enable iCloud Drive in iPhone Settings, then try again. Files on this device are untouched."),
+        case .unavailable(let reason):
+            Label((reason == "signed-out"
+                   ? l.s("iCloud غير متاح: سجّل دخولك بحساب Apple وفعّل iCloud Drive من إعدادات iPhone، ثم أعد المحاولة.",
+                         "iCloud unavailable: sign in with your Apple Account and enable iCloud Drive in iPhone Settings, then try again.")
+                   : l.s("حاوية iCloud الخاصة بالتطبيق غير جاهزة بعد. أعد المحاولة بعد دقيقة، وإذا استمرت أخبرنا.",
+                         "The app's iCloud container is not ready yet. Try again in a minute; if it persists, tell us."))
+                  + " [\(reason)]",
                   systemImage: "icloud.slash.fill")
                 .font(.caption).foregroundStyle(Theme.danger)
-        case .failed:
+        case .failed(let reason):
             Label(l.s("فشل النسخ هذه المرة. ملفاتك على الجهاز لم تُمس، وسنعيد المحاولة تلقائياً.",
-                      "Backup failed this time. Files on this device are untouched and we will retry automatically."),
+                      "Backup failed this time. Files on this device are untouched and we will retry automatically.")
+                  + " [\(reason)]",
                   systemImage: "exclamationmark.icloud.fill")
                 .font(.caption).foregroundStyle(Theme.danger)
         }
