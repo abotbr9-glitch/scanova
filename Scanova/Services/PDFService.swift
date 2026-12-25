@@ -176,9 +176,96 @@ enum PDFService {
         return nil
     }
 
+    /// Cover for an edited line: EXACTLY the original line rect,
+    /// clamped to the page. It must never stretch to the margin or
+    /// past the field (that produced the long white bar and pushed
+    /// the edited word to the page edge).
+    static func editedLineCoverRect(lineRect: CGRect,
+                                    pageSize: CGSize) -> CGRect {
+        lineRect.intersection(CGRect(origin: .zero, size: pageSize))
+    }
+
+    /// Page background colour around a line, sampled from the ring
+    /// of pixels just outside the line rect (median per channel, so
+    /// table borders do not skew it). Dark page -> dark cover,
+    /// light page -> light cover; never a white bar on black.
+    static func sampledBackground(in image: UIImage, around rect: CGRect,
+                                  pageSize: CGSize) -> UIColor {
+        guard let cg = image.cgImage, pageSize.width > 0,
+              pageSize.height > 0 else { return .white }
+        let sx = CGFloat(cg.width) / pageSize.width
+        let sy = CGFloat(cg.height) / pageSize.height
+        let r = CGRect(x: rect.minX * sx, y: rect.minY * sy,
+                       width: rect.width * sx, height: rect.height * sy)
+        guard let provider = cg.dataProvider,
+              let data = provider.data as Data? else { return .white }
+        let bpp = max(1, cg.bitsPerPixel / 8)
+        let rowBytes = cg.bytesPerRow
+        func pixel(_ x: Int, _ y: Int) -> (Double, Double, Double)? {
+            guard x >= 0, y >= 0, x < cg.width, y < cg.height else { return nil }
+            let o = y * rowBytes + x * bpp
+            guard o + 2 < data.count else { return nil }
+            // BGRA when the bitmap is little-endian 32-bit, else RGBA.
+            if cg.bitmapInfo.contains(.byteOrder32Little) {
+                return (Double(data[o + 2]) / 255,
+                        Double(data[o + 1]) / 255,
+                        Double(data[o]) / 255)
+            }
+            return (Double(data[o]) / 255, Double(data[o + 1]) / 255,
+                    Double(data[o + 2]) / 255)
+        }
+        var samples: [(Double, Double, Double)] = []
+        let gap = max(2, Int(3 * sx))
+        let step = max(1, Int(r.width) / 40)
+        var x = Int(r.minX)
+        while x <= Int(r.maxX) {
+            if let p = pixel(x, Int(r.minY) - gap) { samples.append(p) }
+            if let p = pixel(x, Int(r.maxY) + gap) { samples.append(p) }
+            x += step
+        }
+        var y = Int(r.minY)
+        let yStep = max(1, Int(r.height) / 10)
+        while y <= Int(r.maxY) {
+            if let p = pixel(Int(r.minX) - gap, y) { samples.append(p) }
+            if let p = pixel(Int(r.maxX) + gap, y) { samples.append(p) }
+            y += yStep
+        }
+        guard !samples.isEmpty else { return .white }
+        func median(_ values: [Double]) -> Double {
+            let s = values.sorted()
+            return s[s.count / 2]
+        }
+        return UIColor(red: median(samples.map { $0.0 }),
+                       green: median(samples.map { $0.1 }),
+                       blue: median(samples.map { $0.2 }), alpha: 1)
+    }
+
+    /// Black text on a light cover, white text on a dark cover.
+    static func contrastingTextColor(on background: UIColor) -> UIColor {
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+        background.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return luminance < 0.5 ? .white : .black
+    }
+
+    /// Direction from the first strong character: an Arabic-first
+    /// line is RTL/right-aligned inside its own field, an
+    /// English-first line LTR/left-aligned, even when mixed.
+    static func editedLineIsRTL(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            if (0x0600...0x06FF).contains(scalar.value)
+                || (0x0750...0x077F).contains(scalar.value)
+                || (0xFB50...0xFDFF).contains(scalar.value)
+                || (0xFE70...0xFEFF).contains(scalar.value) { return true }
+            if CharacterSet.letters.contains(scalar) { return false }
+        }
+        return false
+    }
+
     /// Draw the user's edited OCR lines ON the original page at the
-    /// original line's position: white cover over the old line, new
-    /// text drawn in its place (same field, same line). No extra
+    /// original line's position: a cover exactly the size of the
+    /// old line in the page's own background colour, new text drawn
+    /// inside that same field. No extra
     /// page; a leftover edited page from the old build is removed.
     /// Pages are rasterized so the old glyphs are truly gone and
     /// the drawn line is real selectable text.
@@ -289,39 +376,42 @@ enum PDFService {
                         y: p.rect.minY * bounds.height,
                         width: p.rect.width * bounds.width,
                         height: p.rect.height * bounds.height)
-                    // Cover extends right to the margin so a longer
-                    // edited line (typed numbers after the value)
-                    // sits on clean white in the same field.
-                    let cover = CGRect(
-                        x: max(0, lineRect.minX - 2),
-                        y: max(0, lineRect.minY - lineRect.height * 0.18),
-                        width: bounds.width - max(0, lineRect.minX - 2) - 24,
-                        height: lineRect.height * 1.36)
-                    cg.setFillColor(UIColor.white.cgColor)
+                    // Cover is EXACTLY the original line rect, in
+                    // the page's own background colour sampled
+                    // around the line. Never stretched to the
+                    // margin, never white on a dark page.
+                    let cover = editedLineCoverRect(lineRect: lineRect,
+                                                    pageSize: bounds.size)
+                    guard cover.width > 0, cover.height > 0 else { continue }
+                    let background = sampledBackground(
+                        in: thumb, around: cover, pageSize: bounds.size)
+                    cg.setFillColor(background.cgColor)
                     cg.fill(cover)
                     guard let text = p.text, !text.isEmpty else { continue }
-                    let isArabic = text.unicodeScalars.contains {
-                        (0x0600...0x06FF).contains($0.value) }
-                    var fontSize = max(8, lineRect.height * 0.92)
+                    let isRTL = editedLineIsRTL(text)
+                    var fontSize = max(6, cover.height * 0.92)
                     func attrs(_ size: CGFloat) -> [NSAttributedString.Key: Any] {
                         let para = NSMutableParagraphStyle()
-                        para.alignment = isArabic ? .right : .left
-                        para.baseWritingDirection = isArabic
+                        para.alignment = isRTL ? .right : .left
+                        para.baseWritingDirection = isRTL
                             ? .rightToLeft : .leftToRight
+                        para.lineBreakMode = .byClipping
                         return [.font: UIFont.systemFont(ofSize: size),
-                                .foregroundColor: UIColor.black,
+                                .foregroundColor: contrastingTextColor(on: background),
                                 .paragraphStyle: para]
                     }
-                    while fontSize > 7,
+                    // A longer edited line shrinks to fit its own
+                    // field; it never widens the cover.
+                    while fontSize > 4,
                           (text as NSString).size(withAttributes: attrs(fontSize)).width
-                            > cover.width - 4 {
+                            > cover.width - 2 {
                         fontSize -= 0.5
                     }
-                    let drawRect = CGRect(x: cover.minX + 2,
-                                          y: lineRect.minY
-                                            - lineRect.height * 0.08,
-                                          width: cover.width - 4,
-                                          height: lineRect.height * 1.3)
+                    let drawRect = CGRect(
+                        x: cover.minX + 1,
+                        y: cover.minY + max(0, (cover.height - fontSize * 1.2) / 2),
+                        width: max(0, cover.width - 2),
+                        height: cover.height)
                     (text as NSString).draw(in: drawRect,
                                             withAttributes: attrs(fontSize))
                 }

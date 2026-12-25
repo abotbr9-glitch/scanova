@@ -578,4 +578,189 @@ final class DetectionEngineTests: XCTestCase {
             .contains("73838837 999"))
         again.deletePermanently([doc.id])
     }
+
+    // MARK: OCR edit placement (exact field, page-matched cover)
+
+    private func fixturePDF(dark: Bool, lines: [(String, CGRect)]) -> Data {
+        let page = CGRect(x: 0, y: 0, width: 595.2, height: 841.8)
+        return UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+            ctx.beginPage()
+            ctx.cgContext.setFillColor(
+                (dark ? UIColor.black : UIColor.white).cgColor)
+            ctx.cgContext.fill(page)
+            for (text, rect) in lines {
+                let rtl = PDFService.editedLineIsRTL(text)
+                let para = NSMutableParagraphStyle()
+                para.alignment = rtl ? .right : .left
+                para.baseWritingDirection = rtl ? .rightToLeft : .leftToRight
+                (text as NSString).draw(in: rect, withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 16),
+                    .foregroundColor: dark ? UIColor.white : UIColor.black,
+                    .paragraphStyle: para])
+            }
+        }
+    }
+
+    /// Mean luminance of a page-space rect, sampled by cropping the
+    /// rendered page image (crop origin is top-left, like the page).
+    private func meanLuminance(of pdf: Data, pageRect: CGRect) -> Double {
+        let image = PDFService.pageImage(from: pdf, at: 0,
+                                         maxDimension: 1190)!
+        let cg = image.cgImage!
+        let sx = CGFloat(cg.width) / 595.2
+        let sy = CGFloat(cg.height) / 841.8
+        let crop = CGRect(x: pageRect.minX * sx, y: pageRect.minY * sy,
+                          width: max(1, pageRect.width * sx),
+                          height: max(1, pageRect.height * sy))
+        guard let part = cg.cropping(to: crop) else { return -1 }
+        var bytes = [UInt8](repeating: 0, count: part.width * part.height * 4)
+        let ctx = CGContext(data: &bytes, width: part.width,
+                            height: part.height, bitsPerComponent: 8,
+                            bytesPerRow: part.width * 4,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(part, in: CGRect(x: 0, y: 0, width: part.width,
+                                  height: part.height))
+        var sum = 0.0
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            sum += (Double(bytes[i]) + Double(bytes[i + 1])
+                + Double(bytes[i + 2])) / (3 * 255)
+        }
+        return sum / Double(part.width * part.height)
+    }
+
+    /// Fraction of pixels darker (or lighter) than a threshold.
+    private func pixelFraction(of pdf: Data, pageRect: CGRect,
+                               dark: Bool) -> Double {
+        let image = PDFService.pageImage(from: pdf, at: 0,
+                                         maxDimension: 1190)!
+        let cg = image.cgImage!
+        let sx = CGFloat(cg.width) / 595.2
+        let sy = CGFloat(cg.height) / 841.8
+        let crop = CGRect(x: pageRect.minX * sx, y: pageRect.minY * sy,
+                          width: max(1, pageRect.width * sx),
+                          height: max(1, pageRect.height * sy))
+        guard let part = cg.cropping(to: crop) else { return -1 }
+        var bytes = [UInt8](repeating: 0, count: part.width * part.height * 4)
+        let ctx = CGContext(data: &bytes, width: part.width,
+                            height: part.height, bitsPerComponent: 8,
+                            bytesPerRow: part.width * 4,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(part, in: CGRect(x: 0, y: 0, width: part.width,
+                                  height: part.height))
+        var hit = 0
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            let lum = (Double(bytes[i]) + Double(bytes[i + 1])
+                + Double(bytes[i + 2])) / (3 * 255)
+            if dark ? lum < 0.4 : lum > 0.6 { hit += 1 }
+        }
+        return Double(hit) / Double(part.width * part.height)
+    }
+
+    func testEditedLineCoverIsExactAndDirectionByFirstLetter() {
+        let line = CGRect(x: 100, y: 200, width: 180, height: 20)
+        XCTAssertEqual(PDFService.editedLineCoverRect(
+            lineRect: line, pageSize: CGSize(width: 595.2, height: 841.8)), line)
+        let over = CGRect(x: 500, y: 830, width: 300, height: 40)
+        let clamped = PDFService.editedLineCoverRect(
+            lineRect: over, pageSize: CGSize(width: 595.2, height: 841.8))
+        XCTAssertLessThanOrEqual(clamped.maxX, 595.2)
+        XCTAssertLessThanOrEqual(clamped.maxY, 841.8)
+        XCTAssertTrue(PDFService.editedLineIsRTL("الاسم: سلطان"))
+        XCTAssertFalse(PDFService.editedLineIsRTL("Name: sultan الاسم"))
+        XCTAssertEqual(PDFService.contrastingTextColor(on: .black), .white)
+        XCTAssertEqual(PDFService.contrastingTextColor(on: .white), .black)
+    }
+
+    func testOCREditOnDarkPDFNoWhiteBarTextInsideField() async {
+        let rect = CGRect(x: 100, y: 100, width: 260, height: 24)
+        let pdf = fixturePDF(dark: true, lines: [("Name: OldValue", rect)])
+        let out = await PDFService.withEditedLinesOnPage(
+            pdf: pdf, original: "Name: OldValue",
+            edited: "Name: NewValue")
+        XCTAssertNotNil(out)
+        XCTAssertTrue(PDFService.extractText(from: out!)
+            .contains("Name: NewValue"))
+        // Right of the field and below it: still dark, no white bar.
+        XCTAssertLessThan(meanLuminance(
+            of: out!, pageRect: CGRect(x: 400, y: 100, width: 150, height: 24)), 0.2)
+        XCTAssertLessThan(meanLuminance(
+            of: out!, pageRect: CGRect(x: 100, y: 150, width: 260, height: 24)), 0.2)
+        // Inside the field: dark cover with light glyphs, not white.
+        let field = CGRect(x: 100, y: 100, width: 260, height: 24)
+        XCTAssertGreaterThan(pixelFraction(of: out!, pageRect: field,
+                                           dark: false), 0.01,
+                             "edited glyphs visible")
+        XCTAssertLessThan(pixelFraction(of: out!, pageRect: field,
+                                        dark: false), 0.45,
+                          "cover is dark, not a white rectangle")
+    }
+
+    func testOCREditArabicAndEnglishOnLightPDFAndImage() async {
+        let enRect = CGRect(x: 60, y: 100, width: 260, height: 24)
+        let arRect = CGRect(x: 275, y: 180, width: 260, height: 24)
+        let original = "Name: OldValue\nالاسم: قديم"
+        let edited = "Name: NewValue\nالاسم: سلطان"
+        // PDF fixture (text layer).
+        let pdf = fixturePDF(dark: false,
+                             lines: [("Name: OldValue", enRect),
+                                     ("الاسم: قديم", arRect)])
+        let outPDF = await PDFService.withEditedLinesOnPage(
+            pdf: pdf, original: original, edited: edited)
+        XCTAssertNotNil(outPDF)
+        XCTAssertEqual(PDFService.pageCount(of: outPDF!), 1)
+        XCTAssertGreaterThan(meanLuminance(
+            of: outPDF!, pageRect: CGRect(x: 400, y: 100, width: 150, height: 24)), 0.8)
+        XCTAssertGreaterThan(meanLuminance(
+            of: outPDF!, pageRect: CGRect(x: 60, y: 180, width: 150, height: 24)), 0.8)
+        XCTAssertGreaterThan(pixelFraction(of: outPDF!, pageRect: enRect,
+                                           dark: true), 0.01,
+                             "English edit inside its field")
+        XCTAssertGreaterThan(pixelFraction(of: outPDF!, pageRect: arRect,
+                                           dark: true), 0.01,
+                             "Arabic edit inside its field")
+
+        // Image fixture: rendered page image + OCR text layer at the
+        // same positions (as an imported scan carries).
+        let page = CGRect(x: 0, y: 0, width: 595.2, height: 841.8)
+        let image = UIGraphicsImageRenderer(size: page.size).image { ctx in
+            UIColor.white.setFill(); ctx.fill(page)
+            for (text, rect) in [("Name: OldValue", enRect),
+                                 ("الاسم: قديم", arRect)] {
+                let rtl = PDFService.editedLineIsRTL(text)
+                let para = NSMutableParagraphStyle()
+                para.alignment = rtl ? .right : .left
+                para.baseWritingDirection = rtl ? .rightToLeft : .leftToRight
+                (text as NSString).draw(in: rect, withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 16),
+                    .foregroundColor: UIColor.black,
+                    .paragraphStyle: para])
+            }
+        }
+        let imagePDF = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+            ctx.beginPage()
+            image.draw(in: page)
+            for (text, rect) in [("Name: OldValue", enRect),
+                                 ("الاسم: قديم", arRect)] {
+                (text as NSString).draw(in: rect, withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 16),
+                    .foregroundColor: UIColor.clear])
+            }
+        }
+        let outImage = await PDFService.withEditedLinesOnPage(
+            pdf: imagePDF, original: original, edited: edited)
+        XCTAssertNotNil(outImage)
+        XCTAssertEqual(PDFService.pageCount(of: outImage!), 1)
+        XCTAssertTrue(PDFService.extractText(from: outImage!)
+            .contains("Name: NewValue"))
+        XCTAssertGreaterThan(meanLuminance(
+            of: outImage!, pageRect: CGRect(x: 400, y: 100, width: 150, height: 24)), 0.8)
+        XCTAssertGreaterThan(pixelFraction(of: outImage!, pageRect: enRect,
+                                           dark: true), 0.01,
+                             "image edit drawn inside field")
+        XCTAssertGreaterThan(pixelFraction(of: outImage!, pageRect: arRect,
+                                           dark: true), 0.01,
+                             "Arabic image edit inside its field")
+    }
 }
