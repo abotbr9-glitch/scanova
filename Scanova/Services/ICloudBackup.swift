@@ -202,16 +202,36 @@ enum ICloudBackup {
     /// Resolve conflict versions (keep the current file) and rewrite
     /// stranded files byte-identically so iCloud uploads them again.
     /// Modification dates are preserved so sync never bounces.
+    /// A pending set that has not changed for this long is stuck, not
+    /// progressing: the last files sat at "uploading" for minutes
+    /// although they were small, and nothing ever retried them.
+    static func shouldKickStuckUploads(unchangedFor seconds: TimeInterval) -> Bool {
+        seconds >= 60
+    }
+
     private static var lastStrandedRetry: Date?
-    static func retryStrandedUploads(cloudRoot: URL) {
-        // At most once per 10 minutes: rewriting stranded files on
-        // every automatic sync restarted their uploads endlessly.
-        if let last = lastStrandedRetry,
+    /// force: the user tapped "Back up now" (or the watch saw the same
+    /// pending set stuck for a minute) — retry immediately instead of
+    /// waiting out the 10-minute throttle. includeUploading also kicks
+    /// small files stuck in "uploading" by rewriting them; large files
+    /// are left alone so a genuinely progressing upload never restarts.
+    static func retryStrandedUploads(cloudRoot: URL, force: Bool = false,
+                                     includeUploading: Bool = false) {
+        // At most once per 10 minutes automatically: rewriting stranded
+        // files on every sync restarted their uploads endlessly.
+        if !force, let last = lastStrandedRetry,
            Date().timeIntervalSince(last) < 600 { return }
         lastStrandedRetry = Date()
         let fm = FileManager.default
         for item in pendingUploads(cloudRoot: cloudRoot)
-        where item.reason != "uploading" && item.reason != "missing" {
+        where item.reason != "missing"
+            && (item.reason != "uploading" || includeUploading) {
+            if item.reason == "uploading" {
+                let size = (try? fm.attributesOfItem(
+                    atPath: cloudRoot.appendingPathComponent(item.name).path))?[.size]
+                    as? NSNumber
+                if let size, size.int64Value > 25_000_000 { continue }
+            }
             let url = cloudRoot.appendingPathComponent(item.name)
             if item.reason == "conflict" {
                 try? NSFileVersion.removeOtherVersionsOfItem(at: url)
@@ -382,11 +402,27 @@ enum ICloudBackup {
         }
 
         // Mirror permanent deletions into iCloud only, after the merged
-        // index is safely written on both sides.
+        // index is safely written on both sides. Orphan files (deleted
+        // documents, incl. their not-yet-downloaded placeholders) must
+        // leave the container: a leftover orphan still counts as a
+        // pending upload and kept the status orange forever although
+        // the actual backup (index + live files) was complete.
         if let cloudFiles = try? fm.contentsOfDirectory(atPath: cloudRoot.path) {
-            for name in cloudFiles where name != "index.json"
-                && !name.hasPrefix(".") && !referenced.contains(name) {
-                try? fm.removeItem(at: cloudRoot.appendingPathComponent(name))
+            for name in cloudFiles {
+                let bare = (name.hasPrefix(".") && name.hasSuffix(".icloud"))
+                    ? String(name.dropFirst().dropLast(".icloud".count)) : name
+                guard bare != "index.json", !bare.hasPrefix("."),
+                      !referenced.contains(bare) else { continue }
+                let url = cloudRoot.appendingPathComponent(name)
+                var coordinatorError: NSError?
+                NSFileCoordinator().coordinate(
+                    writingItemAt: url, options: .forDeleting,
+                    error: &coordinatorError) { target in
+                    try? fm.removeItem(at: target)
+                }
+                if fm.fileExists(atPath: url.path) {
+                    try? fm.removeItem(at: url)
+                }
             }
         }
         return merged

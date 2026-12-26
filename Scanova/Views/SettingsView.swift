@@ -143,18 +143,30 @@ struct ICloudBackupCard: View {
                 }
                 .buttonStyle(.borderless)
             }
-            if store.icloudEnabled && store.icloudStatus != .syncing {
+            if store.icloudEnabled {
+                // Always visible: tapping gives immediate feedback
+                // (spinner + "Backing up…" + disabled) instead of the
+                // button vanishing/flashing and looking dead.
                 Button {
-                    store.syncICloudNow()
+                    store.syncICloudNow(manual: true)
                 } label: {
-                    Label(l.s("انسخ الآن وتحقق من الاكتمال",
-                              "Back up now and verify completion"),
-                          systemImage: "icloud.and.arrow.up.fill")
-                        .font(.subheadline.bold())
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 8) {
+                        if store.icloudStatus == .syncing {
+                            ProgressView()
+                            Text(l.s("جارٍ النسخ إلى iCloud…",
+                                     "Backing up to iCloud…"))
+                        } else {
+                            Image(systemName: "icloud.and.arrow.up.fill")
+                            Text(l.s("انسخ الآن وتحقق من الاكتمال",
+                                     "Back up now and verify completion"))
+                        }
+                    }
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .disabled(store.icloudStatus == .syncing)
             }
             if store.hasCloudBackup {
                 Button(role: .destructive) { confirmDelete = true } label: {
@@ -219,10 +231,10 @@ struct ICloudBackupCard: View {
                     .foregroundStyle(.secondary)
             }
         case .synced(let date):
-            Label(l.s("اكتمل النسخ إلى iCloud: ", "Backup to iCloud complete: ")
+            Label(l.s("اكتمل النسخ إلى iCloud ✓ ", "Backup to iCloud complete ✓ ")
                   + date.formatted(date: .abbreviated, time: .shortened),
-                  systemImage: "icloud.and.arrow.up.fill")
-                .font(.caption).foregroundStyle(.secondary)
+                  systemImage: "checkmark.icloud.fill")
+                .font(.subheadline.bold()).foregroundStyle(.green)
         case .unavailable(let reason):
             Label((reason == "signed-out"
                    ? l.s("iCloud غير متاح: سجّل دخولك بحساب Apple وفعّل iCloud Drive من إعدادات iPhone، ثم أعد المحاولة.",

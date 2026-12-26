@@ -75,8 +75,12 @@ final class DocumentStore: ObservableObject {
 
     /// Merge with iCloud now (restore + upload). A failure only changes
     /// the status line; local files are never deleted by sync.
-    func syncICloudNow() {
+    func syncICloudNow(manual: Bool = false) {
         guard icloudEnabled else { icloudStatus = .off; return }
+        // Immediate visible feedback: the status flips to "syncing"
+        // (spinner + disabled button) the moment the user taps, even
+        // if a sync is already running.
+        icloudStatus = .syncing
         if syncInFlight { syncPending = true; return }
         syncInFlight = true
         icloudStatus = .syncing
@@ -107,6 +111,18 @@ final class DocumentStore: ObservableObject {
                 // first, and deleting the app before the upload ends
                 // can still lose the copy.
                 self.icloudStatus = .pendingUpload("")
+                if manual {
+                    // The user tapped "Back up now": retry stranded /
+                    // stuck files immediately, bypassing the throttle,
+                    // instead of the tap appearing to do nothing.
+                    Task.detached {
+                        if let cloudRoot = ICloudBackup.cloudRoot() {
+                            ICloudBackup.retryStrandedUploads(
+                                cloudRoot: cloudRoot, force: true,
+                                includeUploading: true)
+                        }
+                    }
+                }
                 self.watchUploadCompletion()
             case .failure(let error):
                 let reason = (error as NSError).localizedDescription
@@ -131,7 +147,9 @@ final class DocumentStore: ObservableObject {
         let generation = uploadWatchGeneration
         Task { [weak self] in
             var retried = false
-            var delay: UInt64 = 2_000_000_000
+            var lastSignature = ""
+            var unchangedSince = Date()
+            var kickedSignature = ""
             while true {
                 let pending = await Task.detached { () -> [ICloudBackup.PendingUpload] in
                     guard let cloudRoot = ICloudBackup.cloudRoot()
@@ -156,8 +174,31 @@ final class DocumentStore: ObservableObject {
                         }
                     }.value
                 }
-                try? await Task.sleep(nanoseconds: delay)
-                delay = min(delay * 2, 15_000_000_000)
+                // Same pending set unchanged for a minute = stuck, not
+                // progressing (one small file + index sat orange for
+                // 3+ minutes). Kick it once per stuck set.
+                let signature = pending.map { "\($0.name)|\($0.reason)" }
+                    .joined(separator: ",")
+                if signature != lastSignature {
+                    lastSignature = signature
+                    unchangedSince = Date()
+                } else if kickedSignature != signature,
+                          ICloudBackup.shouldKickStuckUploads(
+                            unchangedFor: Date().timeIntervalSince(unchangedSince)) {
+                    kickedSignature = signature
+                    unchangedSince = Date()
+                    await Task.detached {
+                        if let cloudRoot = ICloudBackup.cloudRoot() {
+                            ICloudBackup.retryStrandedUploads(
+                                cloudRoot: cloudRoot, force: true,
+                                includeUploading: true)
+                        }
+                    }.value
+                }
+                // Poll every 2s so the remaining count updates live
+                // until it turns green; the old backoff to 15s made
+                // the status look frozen/dead.
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
     }

@@ -1275,6 +1275,39 @@ final class ICloudBackupTests: XCTestCase {
         }
     }
 
+    func testSyncDeletesOrphanCloudFilesAndPlaceholders() throws {
+        // Regression: user deleted everything, added one small file,
+        // status stayed "2 files uploading" — orphan copies of deleted
+        // files (and their .icloud placeholders) left in the container
+        // counted as pending uploads forever.
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let local = base.appendingPathComponent("local")
+        let cloud = base.appendingPathComponent("cloud")
+        try fm.createDirectory(at: local, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cloud, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let d = doc(UUID(), "small", modified: Date())
+        try Data("pdf".utf8).write(to: local.appendingPathComponent(d.fileName))
+        try JSONEncoder().encode(DocumentStore.Index(documents: [d]))
+            .write(to: local.appendingPathComponent("index.json"))
+        try Data("old".utf8).write(to: cloud.appendingPathComponent("deleted.pdf"))
+        try Data("ph".utf8).write(to: cloud.appendingPathComponent(".gone.pdf.icloud"))
+
+        _ = try ICloudBackup.performSync(localRoot: local, cloudRoot: cloud)
+        let names = try fm.contentsOfDirectory(atPath: cloud.path)
+        XCTAssertFalse(names.contains("deleted.pdf"), "orphan kept: \(names)")
+        XCTAssertFalse(names.contains(".gone.pdf.icloud"), "placeholder kept: \(names)")
+        XCTAssertTrue(names.contains(d.fileName))
+        XCTAssertTrue(names.contains("index.json"))
+    }
+
+    func testStuckUploadKickThreshold() {
+        XCTAssertFalse(ICloudBackup.shouldKickStuckUploads(unchangedFor: 59))
+        XCTAssertTrue(ICloudBackup.shouldKickStuckUploads(unchangedFor: 60))
+        XCTAssertTrue(ICloudBackup.shouldKickStuckUploads(unchangedFor: 180))
+    }
+
     func testOldIndexWithoutDeletedIDsDecodes() throws {
         let json = #"{"documents":[],"folders":[],"signatures":[],"reminders":[]}"#
         let index = try JSONDecoder().decode(
