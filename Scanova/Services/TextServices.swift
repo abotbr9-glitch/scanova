@@ -1681,6 +1681,18 @@ enum InvoiceExtractor {
                 if let k = canonicalKey(forLabel: lines[j]),
                    ["total", "tax", "subtotal", "discount"].contains(k) { break }
                 if labelOnlyKey(lines[j]) != nil { cells = []; break }
+                // Item cells are numeric/SKU only; a lettered cell means
+                // this name is not an item row (address, headings…).
+                if lines[j].range(of: #"[A-Za-z\u0600-\u06FF]{3,}"#,
+                                  options: .regularExpression) != nil,
+                   lines[j].range(of: #"^[A-Za-z]{2,}[- ]?\d+$"#,
+                                  options: .regularExpression) == nil {
+                    let cm = cells.flatMap {
+                        OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#, $0)
+                    }.count
+                    if cm < 2 { cells = [] }
+                    break
+                }
                 // Next item name ends this row.
                 let cellMoney = cells.flatMap {
                     OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#, $0)
@@ -2014,9 +2026,8 @@ enum InvoiceExtractor {
         // before-tax / tax / total on separate lines) when the plain
         // row parser found nothing.
         for section in scoped {
-            for row in tableItems(from: section.lines)
-            where !data.itemRows.contains(where: {
-                $0.name == row.name && $0.amount == row.amount }) {
+            for row in tableItems(from: section.lines) {
+                data.itemRows.removeAll { $0.name == row.name }
                 data.itemRows.append(row)
             }
         }
