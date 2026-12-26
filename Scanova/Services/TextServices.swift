@@ -1390,7 +1390,8 @@ enum InvoiceExtractor {
             "unit price", "amount", "description", "sku", "discount",
             "tax", "total", "before tax", "الصنف", "الكميه",
             "سعر الوحده", "المبلغ", "البيان", "الوصف", "الاجمالي",
-            "الخصم", "قبل الضريبه", "الضريبه", "رمز الصنف",
+            "الخصم", "قبل الضريبه", "الضريبه", "رمز الصنف", "اسم الصنف",
+            "العدد", "سعر القطعه", "no", "رقم الصنف", "سعر البيع",
             "وصف المنتج / الخدمه", "وصف المنتج", "جدول الاصناف والمشتريات",
             "تفاصيل الفاتوره وبيانات المشتري", "#"]
         if words.contains(n) { return true }
@@ -1544,11 +1545,26 @@ enum InvoiceExtractor {
         let cells = text.components(separatedBy: CharacterSet(charactersIn: "|\t"))
             .map { $0.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`"))) }.filter { !$0.isEmpty }
         if cells.count >= 2, let last = cells.last,
-           amountValue( last) != nil,
-           last.range(of: #"^\d+(?:\.\d{1,2})?$"#, options: .regularExpression) != nil
-            || last.range(of: money, options: .regularExpression) != nil {
-            let numbers = cells.dropFirst().filter { amountValue( $0) != nil }
-            return InvoiceItem(name: cells[0],
+           amountValue(last) != nil,
+           last.range(of: #"^-?\d[\d,]*(?:\.\d{1,2})?$"#, options: .regularExpression) != nil {
+            // Name is the text cell, wherever it sits: Arabic tables
+            // lead with the row number ("1 | الصنف الأول | 12 | 1"),
+            // so cells[0] is the index, never the item name.
+            guard let nameIdx = cells.firstIndex(where: {
+                $0.range(of: #"[A-Za-z\u0600-\u06FF]{2,}"#,
+                         options: .regularExpression) != nil
+                    && canonicalKey(forLabel: $0) == nil
+                    && !isTableHeader($0)
+            }) else { return nil }
+            let numbers = cells.enumerated()
+                .filter { $0.offset > nameIdx && amountValue($0.element) != nil
+                    && $0.element.range(of: #"^-?\d[\d,]*(?:\.\d{1,2})?$"#,
+                        options: .regularExpression) != nil }
+                .map { $0.element }
+            // qty+unit+amount only when three numbers follow the name;
+            // two numbers are ambiguous (qty or unit) — keep amount
+            // only rather than inventing a quantity.
+            return InvoiceItem(name: cells[nameIdx],
                                quantity: numbers.count >= 3 ? numbers[0] : nil,
                                unitPrice: numbers.count >= 3 ? numbers[1] : nil,
                                amount: last, raw: line)
@@ -1751,6 +1767,87 @@ enum InvoiceExtractor {
         return items
     }
 
+
+    // MARK: Field-type validation — a value in the wrong field is
+    // worse than no value: reject it and flag for review instead.
+    static func isValidField(key: String, value raw: String) -> Bool {
+        let v = westernDigits(raw).trimmingCharacters(in: .whitespaces)
+        if v.isEmpty { return false }
+        let digits = v.filter { $0.isNumber }.count
+        let letters = v.filter { $0.isLetter }.count
+        let pipeCells = v.components(separatedBy: "|")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let isItemRow = pipeCells.count >= 2
+            && pipeCells.filter { amountValue($0) != nil }.count >= 2
+        let n = TextNormalizer.normalize(v)
+        let headerish = ["الاجمالي", "قبل الضريبه", "التكلفه الاجماليه",
+                         "سعر القطعه", "اسم الصنف", "فاتوره الي",
+                         "grand total", "before tax", "unit price"]
+            .contains { n.contains($0) }
+        switch key {
+        case "phone", "clientPhone":
+            // Phone-like only: 7-15 digits, almost no letters.
+            return (7...15).contains(digits) && letters <= 2 && !isItemRow
+                && v.range(of: #"^\+?[\d\s\-()]+$"#,
+                           options: .regularExpression) != nil
+        case "email", "clientEmail":
+            return v.range(of: #"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"#,
+                           options: .regularExpression) != nil
+        case "date", "dueDate", "supplyDate", "checkIn", "checkOut":
+            if isItemRow { return false }
+            if let d = OCRService.dates(in: v).first {
+                let parts = d.components(separatedBy: CharacterSet(charactersIn: "/-."))
+                    .compactMap { Int($0) }
+                // Plausible calendar date, either order.
+                return parts.count == 3 && parts.allSatisfy { $0 > 0 }
+                    && parts.contains { (1...31).contains($0) }
+                    && parts.contains { (1...12).contains($0) || $0 > 31 }
+            }
+            let months = ["jan","feb","mar","apr","may","jun","jul","aug",
+                          "sep","oct","nov","dec","يناير","فبراير","مارس",
+                          "ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر",
+                          "اكتوبر","نوفمبر","ديسمبر"]
+            return digits >= 4 && months.contains { n.contains($0) }
+        case "invoiceNumber", "receiptNumber", "voucherNumber",
+             "poNumber", "orderNumber", "quotationNumber", "bookingNumber",
+             "policyNumber", "claimNumber", "contractNumber", "fileNumber",
+             "transactionNumber", "reference", "serialNumber":
+            // Identifiers carry a digit and are one token, never a
+            // garbled phrase ("فوكس تركيز نص الحر").
+            return digits >= 1 && !isItemRow && !headerish
+                && v.count <= 40 && v.split(separator: " ").count <= 2
+        case "seller", "client", "name", "cashier", "salesperson",
+             "doctor", "beneficiary", "preparedBy", "approvedBy", "branch":
+            return letters >= 2 && !isItemRow && !headerish && v.count <= 80
+                && !v.contains("تنويه") && !v.contains("وهمية")
+                && !v.contains("استرجاع")
+                && canonicalKey(forLabel: v) == nil
+        case "signature":
+            return letters >= 2 && !isItemRow && !headerish
+                && !n.contains("الضريبه") && !n.contains("الاجمالي")
+                && !v.hasPrefix("-") && v.count <= 60
+        case "vatNumber", "clientVat":
+            return digits >= 9 && letters <= 2 && !isItemRow
+        case "crNumber", "clientCr", "idNumber":
+            return digits >= 6 && letters <= 2 && !isItemRow
+        case "iban":
+            return v.replacingOccurrences(of: " ", with: "")
+                .range(of: #"^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$"#,
+                       options: .regularExpression) != nil
+        case "taxRate", "discountRate":
+            return v.contains("%") && digits >= 1
+        case "currency":
+            return v.count <= 12 && !isItemRow
+        case "documentType":
+            return !isItemRow && v.count <= 40
+        default:
+            return !isItemRow || ["notes", "terms", "address",
+                "sellerAddress", "clientAddress", "shippingAddress",
+                "returnPolicy", "amountInWords"].contains(key)
+        }
+    }
+
     static func extract(from text: String) -> InvoiceData {
         var data = InvoiceData()
         let pages = splitPages(text)
@@ -1927,14 +2024,21 @@ enum InvoiceExtractor {
         // Canonical summary from invoice pages only, first value wins,
         // displayed in professional order.
         var byKey: [String: InvoiceField] = [:]
+        var rejectedKeys: [String] = []
         for section in scoped {
             for f in section.fields {
                 guard let key = f.key else { continue }
+                guard isValidField(key: key, value: f.value) else {
+                    if !rejectedKeys.contains(key) { rejectedKeys.append(key) }
+                    continue
+                }
                 if byKey[key] == nil { byKey[key] = f }
                 else if amountValue(byKey[key]!.value) == nil,
                         amountValue(f.value) != nil { byKey[key] = f }
             }
         }
+        // A key that also got a valid value needs no review flag.
+        rejectedKeys.removeAll { byKey[$0] != nil }
         // Drop mispairings: money fields must hold an amount, party
         // names must not be disclaimer/terms text, dates must hold digits.
         let moneyKeys: Set<String> = ["subtotal", "discount", "taxableAmount",
@@ -2012,6 +2116,8 @@ enum InvoiceExtractor {
             data.storeName = scoped.first?.lines.first {
                 let low = $0.lowercased()
                 return !low.contains("invoice") && !$0.contains("فاتورة")
+                    && isValidField(key: "seller", value: $0)
+                    && item(from: $0) == nil
             }
             if let name = data.storeName {
                 data.summary.insert(InvoiceField(key: "seller", label: "Seller", value: name), at: 0)
@@ -2128,12 +2234,20 @@ enum InvoiceExtractor {
         if data.total == nil {
             warnings.append("لم يُعثر على إجمالي مؤكد / No confirmed total found")
         }
+        if !rejectedKeys.isEmpty {
+            // Wrong-type values were dropped, not displayed as fact.
+            warnings.append("حقول تحتاج مراجعة (قيم غير مؤكدة لم تُعتمد): "
+                + rejectedKeys.joined(separator: "، ")
+                + " / Fields need review: "
+                + rejectedKeys.joined(separator: ", "))
+        }
         data.warnings = warnings
         let covered = ["seller", "invoiceNumber", "date", "total", "tax"]
             .filter { byKey[$0] != nil }.count
-        data.confidence = min(1, Double(covered) / 5 * 0.7
+        data.confidence = max(0, min(1, Double(covered) / 5 * 0.7
             + (data.itemRows.isEmpty ? 0 : 0.2)
-            + (warnings.isEmpty ? 0.1 : 0))
+            + (warnings.isEmpty ? 0.1 : 0)
+            - Double(rejectedKeys.count) * 0.08))
         // No raw fragments in the organised view: drop header cells,
         // single characters and bare amounts already captured above.
         let headerWords: Set<String> = ["وصف المنتج", "رمز الصنف", "الكمية",
@@ -2142,6 +2256,15 @@ enum InvoiceExtractor {
             "description", "sku", "qty", "quantity", "unit price",
             "discount", "tax", "total", "#"]
         for idx in data.sections.indices {
+            var keptFields: [InvoiceField] = []
+            for f in data.sections[idx].fields {
+                if let key = f.key, !isValidField(key: key, value: f.value) {
+                    if !data.sections[idx].lines.contains(f.value) {
+                        data.sections[idx].lines.append(f.value)
+                    }
+                } else { keptFields.append(f) }
+            }
+            data.sections[idx].fields = keptFields
             data.sections[idx].lines = data.sections[idx].lines.filter { line in
                 let t = line.trimmingCharacters(in: .whitespaces)
                 if t.count < 3 { return false }
@@ -2248,6 +2371,31 @@ enum InvoiceTaxonomy {
             return ("food", "restaurant")
         }
         return ("unknown", nil)
+    }
+    /// Human label for a document-type key, ar/en — never show the
+    /// raw key ("salesInvoice") in the UI.
+    static func localizedName(_ key: String, arabic: Bool) -> String {
+        let names: [String: (String, String)] = [
+            "salesInvoice": ("فاتورة مبيعات", "Sales Invoice"),
+            "taxInvoice": ("فاتورة ضريبية", "Tax Invoice"),
+            "simplifiedTaxInvoice": ("فاتورة ضريبية مبسطة", "Simplified Tax Invoice"),
+            "creditNote": ("إشعار دائن", "Credit Note"),
+            "debitNote": ("إشعار مدين", "Debit Note"),
+            "proFormaInvoice": ("فاتورة أولية", "Pro Forma Invoice"),
+            "commercialInvoice": ("فاتورة تجارية", "Commercial Invoice"),
+            "purchaseOrder": ("أمر شراء", "Purchase Order"),
+            "paymentReceipt": ("سند قبض", "Payment Receipt"),
+            "receipt": ("إيصال", "Receipt"),
+            "rentalContract": ("عقد إيجار", "Rental Contract"),
+            "realEstateDocument": ("مستند عقاري", "Real Estate Document"),
+            "bankStatement": ("كشف حساب", "Bank Statement"),
+            "installmentStatement": ("كشف أقساط", "Installment Statement"),
+            "utilityBill": ("فاتورة مرافق", "Utility Bill"),
+            "insuranceDocument": ("مستند تأمين", "Insurance Document"),
+            "financialDocument": ("مستند مالي", "Financial Document"),
+        ]
+        guard let pair = names[key] else { return key }
+        return arabic ? pair.0 : pair.1
     }
     static func documentType(text: String, keys: Set<String>) -> String? {
         let t = TextNormalizer.normalize(text)
