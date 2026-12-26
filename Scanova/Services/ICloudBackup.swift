@@ -181,18 +181,34 @@ enum ICloudBackup {
         pendingUploads(cloudRoot: cloudRoot).isEmpty
     }
 
-    /// Short diagnostic for the status line: count + first names/reasons.
-    static func pendingDescription(_ pending: [PendingUpload]) -> String {
-        let shown = pending.prefix(3)
-            .map { "\($0.name) [\($0.reason)]" }.joined(separator: ", ")
-        return pending.count > 3 ? "\(pending.count): \(shown)…"
-                                 : "\(pending.count): \(shown)"
+    /// Plain summary code for the status line: "count|category".
+    /// Never file names: the user sees how many files remain and a
+    /// clear reason (uploading / error = space or connection / retry),
+    /// rendered in plain Arabic/English by Settings.
+    static func pendingSummary(_ pending: [PendingUpload]) -> String {
+        let category: String
+        if pending.contains(where: { $0.reason == "error" }) {
+            category = "error"
+        } else if pending.allSatisfy({ $0.reason == "uploading" }) {
+            category = "uploading"
+        } else if pending.contains(where: { $0.reason == "missing" }) {
+            category = "missing"
+        } else {
+            category = "retry"
+        }
+        return "\(pending.count)|\(category)"
     }
 
     /// Resolve conflict versions (keep the current file) and rewrite
     /// stranded files byte-identically so iCloud uploads them again.
     /// Modification dates are preserved so sync never bounces.
+    private static var lastStrandedRetry: Date?
     static func retryStrandedUploads(cloudRoot: URL) {
+        // At most once per 10 minutes: rewriting stranded files on
+        // every automatic sync restarted their uploads endlessly.
+        if let last = lastStrandedRetry,
+           Date().timeIntervalSince(last) < 600 { return }
+        lastStrandedRetry = Date()
         let fm = FileManager.default
         for item in pendingUploads(cloudRoot: cloudRoot)
         where item.reason != "uploading" && item.reason != "missing" {
@@ -322,6 +338,18 @@ enum ICloudBackup {
                 // the next sync copied it back the other way — every
                 // sync re-uploaded everything and the status could
                 // never turn green although the files were in iCloud.
+                // Fast path: same size + same date (copies preserve
+                // the source date) = same file; do not re-read large
+                // PDFs/images byte-by-byte on every sync.
+                let localAttrs = try? fm.attributesOfItem(atPath: local.path)
+                let cloudAttrs = try? fm.attributesOfItem(atPath: cloud.path)
+                if let ls = localAttrs?[.size] as? NSNumber,
+                   let cs = cloudAttrs?[.size] as? NSNumber, ls == cs,
+                   let ld = localAttrs?[.modificationDate] as? Date,
+                   let cd = cloudAttrs?[.modificationDate] as? Date,
+                   abs(ld.timeIntervalSince(cd)) < 1 {
+                    continue
+                }
                 if fm.contentsEqual(atPath: local.path, andPath: cloud.path) {
                     continue
                 }
