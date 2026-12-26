@@ -592,6 +592,139 @@ final class InvoiceExtractorTests: XCTestCase {
         XCTAssertEqual(data.itemRows.first?.amount, "6000.00")
     }
 
+
+    /// Real Arabic tax-invoice layout: label blocks, value blocks,
+    /// combined VAT|CR line, cell-by-cell items, totals block.
+    func testSaudiTaxInvoiceLayout() {
+        let data = InvoiceExtractor.extract(from: """
+        شركة المدار للتجارة والتقنية (ذ.م.م)
+        فاتورة ضريبية
+        Tax Invoice
+        شارع الملك فهد، حي العليا، المبنى رقم 4412، الرمز البريدي 12214، الرياض
+        الرقم الضريبي: 310000000000003 | السجل التجاري: 1010000000
+        الهاتف: 011-000-1234 | البريد الإلكتروني: sales@example-store.sa
+        تنويه: جميع البيانات وهمية بالكامل ومعدة لأغراض الاختبار فقط.
+        تفاصيل الفاتورة وبيانات المشتري
+        رقم الفاتورة
+        تاريخ ووقت الإصدار
+        طريقة الدفع
+        رقم العملية
+        INV-2026-08421
+        2026/12/26 — 14:35:22
+        مدى (بطاقة تنتهي بـ 4821)
+        893412
+        سلطان سليمان سليم الشراري
+        القريات، المملكة العربية السعودية
+        اسم العميل
+        العنوان
+        رقم الجوال
+        الرقم الضريبي للعميل
+        0500009876
+        غير مسجل (أفراد)
+        جدول الأصناف والمشتريات
+        وصف المنتج / الخدمة
+        الكمية
+        سعر الوحدة
+        قبل الضريبة
+        الضريبة
+        الإجمالي
+        1
+        TECH-401
+        جهاز كمبيوتر محمول 14 بوصة
+        1
+        3,000.00 200.00 3,200.00
+        450.00
+        3,450.00
+        2
+        ACC-112
+        فأرة لاسلكية مريحة لليد
+        2
+        100.00
+        0.00
+        200.00
+        30.00
+        230.00
+        3
+        NET-209
+        كابل شبكة عالي السرعة
+        3
+        30.00
+        10.00
+        80.00
+        12.00
+        92.00
+        4
+        SRV-005
+        خدمة توصيل سريعة
+        1
+        25.00
+        0.00
+        25.00
+        3.75
+        28.75
+        إجمالي المبلغ (قبل الخصم والضريبة): 3,515.00 ر.س
+        إجمالي الخصومات: 210.00 ر.س
+        المبلغ الخاضع للضريبة: 3,305.00 ر.س
+        إجمالي ضريبة القيمة المضافة (15%): 495.75 ر.س
+        الإجمالي المستحق (شامل الضريبة): 3,800.75 ر.س
+        الرقم المرجعي للفوترة الإلكترونية (UUID): f47ac10b-58cc-4372-a567-0e02b2c3d479
+        """)
+        let byKey = Dictionary(uniqueKeysWithValues: data.summary.compactMap {
+            f in f.key.map { ($0, f.value) } })
+        XCTAssertEqual(byKey["vatNumber"], "310000000000003")
+        XCTAssertEqual(byKey["crNumber"], "1010000000")
+        XCTAssertEqual(byKey["invoiceNumber"], "INV-2026-08421")
+        XCTAssertEqual(byKey["client"], "سلطان سليمان سليم الشراري")
+        XCTAssertEqual(byKey["transactionNumber"], "893412")
+        XCTAssertEqual(data.total ?? -1, 3800.75, accuracy: 0.001)
+        XCTAssertEqual(data.tax ?? -1, 495.75, accuracy: 0.001)
+        XCTAssertEqual(InvoiceExtractor.amountValue(byKey["subtotal"] ?? "") ?? -1,
+                       3515.00, accuracy: 0.001)
+        XCTAssertEqual(InvoiceExtractor.amountValue(byKey["discount"] ?? "") ?? -1,
+                       210.00, accuracy: 0.001)
+        XCTAssertEqual(InvoiceExtractor.amountValue(byKey["taxableAmount"] ?? "") ?? -1,
+                       3305.00, accuracy: 0.001)
+        XCTAssertFalse(data.summary.contains { $0.value.contains("وهمية") })
+        XCTAssertTrue(data.itemRows.contains {
+            $0.name.contains("كمبيوتر") && $0.amount == "3450.00" })
+        XCTAssertTrue(data.itemRows.contains {
+            $0.name.contains("فأرة") && $0.quantity == "2"
+                && $0.unitPrice == "100.00" && $0.amount == "230.00" })
+    }
+
+    /// Worldwide classifications in English: GST/HST, shipping,
+    /// withholding, PO, SWIFT, due date, amount in words.
+    func testWorldwideEnglishClassifications() {
+        let data = InvoiceExtractor.extract(from: """
+        Global Trading Ltd
+        Tax Invoice
+        Invoice No: INV-9001
+        Purchase Order: PO-7788
+        Issue Date: 2026-12-26
+        Due Date: 2027-01-25
+        Payment Terms: Net 30
+        Subtotal: 1000.00
+        Shipping Fee: 50.00
+        GST: 50.00
+        HST: 130.00
+        Withholding Tax: 20.00
+        Grand Total: 1210.00
+        Amount Paid: 500.00
+        Balance Due: 710.00
+        Currency: USD
+        SWIFT: RJHISARI
+        IBAN: SA4420000001234567891234
+        """)
+        let keys = Set(data.summary.compactMap { $0.key })
+        for k in ["invoiceNumber", "poNumber", "date", "dueDate",
+                  "paymentTerms", "subtotal", "shipping", "gst", "hst",
+                  "withholdingTax", "total", "paid", "remaining",
+                  "currency", "swift", "iban"] {
+            XCTAssertTrue(keys.contains(k), "missing \(k)")
+        }
+        XCTAssertEqual(data.total ?? -1, 1210.00, accuracy: 0.001)
+    }
+
     func testTextWithoutInvoiceDataHasNoTotal() {
         let data = InvoiceExtractor.extract(from: "Just a short note with no numbers.")
         XCTAssertNil(data.total)

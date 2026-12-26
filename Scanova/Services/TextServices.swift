@@ -1111,28 +1111,27 @@ enum InvoiceExtractor {
     /// (lowercase, ة→ه etc. via TextNormalizer) before matching.
     private static let labelKeys: [(key: String, labels: [String])] = [
         ("invoiceNumber", ["invoice number", "invoice no", "invoice #", "invoice",
-                           "رقم الفاتورة", "فاتورة رقم", "رقم فاتورة", "الفاتورة"]),
+                           "رقم الفاتورة", "فاتورة رقم", "رقم فاتورة", "الفاتورة", "رقم الفاتورة الضريبية", "الرقم التسلسلي للفاتورة"]),
         ("seller", ["seller", "store", "shop", "merchant", "company", "vendor",
-                    "البائع", "المتجر", "المحل", "الشركة", "المورد", "اسم الشركة", "اسم المتجر"]),
+                    "البائع", "المتجر", "المحل", "الشركة", "المورد", "اسم الشركة", "اسم المتجر", "اسم البائع", "اسم المورد", "المزود"]),
         ("vatNumber", ["vat number", "vat no", "vat registration", "tax number", "tax id",
                        "الرقم الضريبي", "رقم ضريبة القيمة المضافة", "رقم التسجيل الضريبي"]),
         ("crNumber", ["commercial registration", "cr number", "cr no", "cr", "registration number",
                       "السجل التجاري", "رقم السجل التجاري", "سجل تجاري"]),
         ("client", ["client", "customer", "buyer", "billed to", "bill to",
-                    "العميل", "المشتري", "اسم العميل", "المستلم"]),
+                    "العميل", "المشتري", "اسم العميل", "المستلم", "اسم المشتري", "المفوتر إليه"]),
         ("clientVat", ["client vat", "customer vat", "الرقم الضريبي للعميل"]),
-        ("date", ["invoice date", "date", "تاريخ الفاتورة", "التاريخ"]),
+        ("date", ["invoice date", "date", "تاريخ الفاتورة", "التاريخ", "تاريخ الإصدار", "تاريخ ووقت الإصدار", "issue date"]),
         ("dueDate", ["due date", "payment due", "تاريخ الاستحقاق", "الاستحقاق"]),
-        ("subtotal", ["subtotal", "sub total", "المجموع الفرعي", "المبلغ قبل الضريبة",
-                      "الإجمالي قبل الضريبة", "المجموع قبل الضريبة"]),
-        ("discount", ["discount", "الخصم", "خصم"]),
+        ("subtotal", ["subtotal", "sub total", "المجموع الفرعي", "المبلغ قبل الضريبة", "الإجمالي قبل الضريبة", "المجموع قبل الضريبة", "إجمالي المبلغ قبل الخصم والضريبة", "المبلغ قبل الخصم والضريبة", "total before discount and tax", "amount before tax"]),
+        ("discount", ["total discount", "discount amount", "discount", "الخصم", "خصم", "إجمالي الخصومات", "إجمالي الخصم", "مبلغ الخصم"]),
         ("taxRate", ["tax rate", "vat rate", "نسبة الضريبة", "ضريبة %"]),
         ("tax", ["tax amount", "vat amount", "tax", "vat",
-                 "مبلغ الضريبة", "ضريبة القيمة المضافة", "الضريبة"]),
+                 "مبلغ الضريبة", "ضريبة القيمة المضافة", "الضريبة", "إجمالي ضريبة القيمة المضافة", "قيمة الضريبة", "vat total", "total vat", "total tax"]),
         ("total", ["grand total", "total amount", "amount due", "total due", "total",
-                   "الإجمالي", "المبلغ الإجمالي", "إجمالي المبلغ", "المجموع", "المبلغ المستحق"]),
-        ("paid", ["paid", "amount paid", "المدفوع", "المبلغ المدفوع"]),
-        ("remaining", ["remaining", "balance due", "المتبقي", "المبلغ المتبقي", "الرصيد المستحق"]),
+                   "الإجمالي", "المبلغ الإجمالي", "إجمالي المبلغ", "المجموع", "المبلغ المستحق", "الإجمالي المستحق", "الإجمالي المستحق شامل الضريبة", "المبلغ الإجمالي المستحق", "total including vat", "total incl vat", "amount payable", "net total", "invoice total"]),
+        ("paid", ["paid", "amount paid", "المدفوع", "المبلغ المدفوع", "إجمالي المدفوع", "total paid"]),
+        ("remaining", ["remaining", "balance due", "المتبقي", "المبلغ المتبقي", "الرصيد المستحق", "الرصيد المتبقي", "balance", "outstanding balance"]),
         ("currency", ["currency", "العملة"]),
         ("paymentMethod", ["payment method", "payment", "طريقة الدفع", "وسيلة الدفع", "الدفع"]),
         ("bank", ["bank", "البنك", "المصرف"]),
@@ -1152,14 +1151,154 @@ enum InvoiceExtractor {
         ("patientId", ["patient id", "رقم المريض", "ملف المريض"]),
         ("notes", ["notes", "note", "ملاحظات", "ملاحظة"]),
         ("signature", ["signature", "التوقيع"]),
+        ("documentType", ["document type", "نوع المستند", "نوع الفاتورة"]),
+        ("supplyDate", ["supply date", "date of supply", "delivery date", "service date",
+                        "تاريخ التوريد", "تاريخ التسليم", "تاريخ الخدمة"]),
+        ("issueTime", ["issue time", "time of issue", "وقت الإصدار", "وقت الفاتورة"]),
+        ("poNumber", ["purchase order", "po number", "po no", "p.o. number",
+                      "رقم أمر الشراء", "أمر الشراء"]),
+        ("orderNumber", ["order number", "order no", "order id", "رقم الطلب", "رقم الأمر"]),
+        ("quotationNumber", ["quotation number", "quote number", "estimate number",
+                             "رقم عرض السعر", "عرض السعر"]),
+        ("deliveryNote", ["delivery note", "delivery number", "إشعار التسليم", "رقم التسليم"]),
+        ("reference", ["reference", "ref no", "reference number", "المرجع", "الرقم المرجعي",
+                       "رقم المرجع"]),
+        ("uuid", ["uuid", "invoice uuid", "المعرف الفريد", "الرقم المرجعي للفوترة الإلكترونية"]),
+        ("branch", ["branch", "الفرع", "اسم الفرع"]),
+        ("sellerAddress", ["seller address", "supplier address", "عنوان البائع", "عنوان المورد"]),
+        ("clientAddress", ["client address", "customer address", "billing address",
+                           "عنوان العميل", "عنوان المشتري", "عنوان الفوترة"]),
+        ("shippingAddress", ["shipping address", "delivery address",
+                             "عنوان الشحن", "عنوان التوصيل"]),
+        ("clientPhone", ["client phone", "customer phone", "جوال العميل", "هاتف العميل"]),
+        ("clientEmail", ["client email", "customer email", "بريد العميل"]),
+        ("clientCr", ["client cr", "customer cr", "السجل التجاري للعميل"]),
+        ("nationalAddress", ["national address", "العنوان الوطني"]),
+        ("postalCode", ["postal code", "zip code", "zip", "الرمز البريدي"]),
+        ("district", ["district", "الحي"]),
+        ("street", ["street", "الشارع"]),
+        ("buildingNumber", ["building number", "building no", "رقم المبنى", "المبنى رقم"]),
+        ("additionalNumber", ["additional number", "الرقم الإضافي"]),
+        ("unitNumber", ["unit number", "unit no", "رقم الوحدة"]),
+        ("country", ["country", "الدولة", "البلد"]),
+        ("region", ["region", "state", "province", "المنطقة", "المحافظة", "الولاية"]),
+        ("paymentTerms", ["payment terms", "terms of payment", "شروط الدفع", "أجل الدفع"]),
+        ("transactionNumber", ["transaction number", "transaction id", "transaction no",
+                               "رقم العملية", "رقم المعاملة", "رقم الحركة"]),
+        ("receiptNumber", ["receipt number", "receipt no", "رقم الإيصال", "رقم السند"]),
+        ("voucherNumber", ["voucher number", "voucher no", "رقم القسيمة"]),
+        ("cardLast4", ["card ending", "card last 4", "آخر 4 أرقام من البطاقة", "البطاقة تنتهي"]),
+        ("cash", ["cash", "نقداً", "نقدي", "المبلغ النقدي"]),
+        ("change", ["change", "الباقي للعميل", "المبلغ المسترجع نقداً"]),
+        ("deposit", ["deposit", "security deposit", "العربون", "التأمين", "مبلغ التأمين"]),
+        ("advance", ["advance payment", "advance", "الدفعة المقدمة", "دفعة مقدمة"]),
+        ("installment", ["installment", "instalment", "القسط", "رقم القسط"]),
+        ("shipping", ["shipping", "shipping fee", "shipping cost", "freight",
+                      "الشحن", "رسوم الشحن", "تكلفة الشحن", "أجور الشحن"]),
+        ("deliveryFee", ["delivery fee", "delivery charge", "رسوم التوصيل", "أجرة التوصيل"]),
+        ("serviceCharge", ["service charge", "service fee", "رسوم الخدمة", "أجور الخدمة"]),
+        ("tip", ["tip", "gratuity", "الإكرامية", "البقشيش"]),
+        ("rounding", ["rounding", "round off", "التقريب", "فرق التقريب"]),
+        ("taxableAmount", ["taxable amount", "taxable value", "amount subject to tax",
+                           "المبلغ الخاضع للضريبة", "القيمة الخاضعة للضريبة"]),
+        ("exemptAmount", ["exempt amount", "tax exempt", "المبلغ المعفى", "المعفى من الضريبة"]),
+        ("zeroRatedAmount", ["zero rated", "zero-rated amount", "المبلغ الخاضع لنسبة الصفر"]),
+        ("gst", ["gst", "gst amount", "ضريبة السلع والخدمات"]),
+        ("hst", ["hst", "hst amount"]),
+        ("pst", ["pst", "pst amount"]),
+        ("qst", ["qst", "qst amount"]),
+        ("salesTax", ["sales tax", "state tax", "local tax", "ضريبة المبيعات"]),
+        ("exciseTax", ["excise tax", "excise duty", "الضريبة الانتقائية", "ضريبة انتقائية"]),
+        ("customsDuty", ["customs duty", "import duty", "الرسوم الجمركية", "الجمارك"]),
+        ("withholdingTax", ["withholding tax", "tax withheld", "ضريبة الاستقطاع", "الاستقطاع"]),
+        ("stampDuty", ["stamp duty", "stamp tax", "رسم الدمغة", "ضريبة الدمغة"]),
+        ("municipalTax", ["municipal tax", "city tax", "الرسوم البلدية", "رسوم بلدية"]),
+        ("tourismFee", ["tourism fee", "tourist tax", "occupancy tax",
+                        "رسوم السياحة", "ضريبة السياحة", "رسوم الإقامة"]),
+        ("zakat", ["zakat", "الزكاة"]),
+        ("lateFee", ["late fee", "late payment fee", "penalty", "غرامة التأخير", "الغرامة"]),
+        ("interest", ["interest", "interest amount", "الفائدة", "مبلغ الفائدة"]),
+        ("discountRate", ["discount rate", "discount %", "نسبة الخصم"]),
+        ("amountInWords", ["amount in words", "total in words", "المبلغ بالحروف", "فقط"]),
+        ("exchangeRate", ["exchange rate", "سعر الصرف"]),
+        ("swift", ["swift", "swift code", "bic", "رمز سويفت", "السويفت"]),
+        ("beneficiary", ["beneficiary", "beneficiary name", "المستفيد", "اسم المستفيد"]),
+        ("warranty", ["warranty", "الضمان", "مدة الضمان"]),
+        ("returnPolicy", ["return policy", "refund policy", "سياسة الاسترجاع",
+                          "سياسة الاسترجاع والاستبدال"]),
+        ("terms", ["terms and conditions", "terms", "الشروط والأحكام"]),
+        ("preparedBy", ["prepared by", "issued by", "أعدها", "حررها", "منشئ الفاتورة"]),
+        ("approvedBy", ["approved by", "اعتمدها", "المعتمد"]),
+        ("salesperson", ["salesperson", "sales rep", "مندوب المبيعات", "البائع المسؤول"]),
+        ("cashier", ["cashier", "الكاشير", "أمين الصندوق"]),
+        ("terminal", ["terminal", "pos", "نقطة البيع", "رقم الجهاز"]),
+        ("tableNumber", ["table", "table number", "رقم الطاولة", "الطاولة"]),
+        ("guests", ["guests", "covers", "عدد الضيوف", "عدد الأشخاص"]),
+        ("roomNumber", ["room", "room number", "رقم الغرفة", "الغرفة"]),
+        ("checkIn", ["check in", "check-in", "arrival", "تاريخ الوصول", "الدخول"]),
+        ("checkOut", ["check out", "check-out", "departure", "تاريخ المغادرة", "الخروج"]),
+        ("bookingNumber", ["booking number", "booking id", "reservation number",
+                           "رقم الحجز", "رقم الحجز الفندقي"]),
+        ("flightNumber", ["flight number", "flight", "رقم الرحلة", "الرحلة"]),
+        ("seat", ["seat", "seat number", "المقعد", "رقم المقعد"]),
+        ("policyNumber", ["policy number", "policy no", "رقم الوثيقة", "رقم البوليصة"]),
+        ("claimNumber", ["claim number", "claim no", "رقم المطالبة"]),
+        ("deductible", ["deductible", "excess", "مبلغ التحمل", "التحمل"]),
+        ("copay", ["copay", "co-pay", "patient share", "نسبة تحمل المريض", "حصة المريض"]),
+        ("doctor", ["doctor", "physician", "الطبيب", "اسم الطبيب"]),
+        ("diagnosis", ["diagnosis", "التشخيص"]),
+        ("meterNumber", ["meter number", "meter no", "رقم العداد"]),
+        ("previousReading", ["previous reading", "القراءة السابقة"]),
+        ("currentReading", ["current reading", "القراءة الحالية"]),
+        ("consumption", ["consumption", "usage", "الاستهلاك", "كمية الاستهلاك"]),
+        ("tariff", ["tariff", "تعريفة", "فئة الاستهلاك"]),
+        ("subscription", ["subscription", "الاشتراك", "رقم الاشتراك"]),
+        ("billingPeriod", ["billing period", "period", "فترة الفوترة", "الفترة"]),
+        ("weight", ["weight", "net weight", "gross weight", "الوزن", "الوزن الصافي"]),
+        ("hsCode", ["hs code", "hsn", "sac", "رمز النظام المنسق", "الرمز الجمركي"]),
+        ("countryOfOrigin", ["country of origin", "origin", "بلد المنشأ", "المنشأ"]),
+        ("serialNumber", ["serial number", "serial no", "الرقم التسلسلي"]),
+        ("imei", ["imei", "رقم الآيمي"]),
+        ("plateNumber", ["plate number", "license plate", "رقم اللوحة", "لوحة المركبة"]),
+        ("chassisNumber", ["chassis number", "vin", "رقم الهيكل", "رقم الشاصي"]),
+        ("odometer", ["odometer", "mileage", "قراءة العداد", "الممشى"]),
+        ("rent", ["rent", "rental amount", "الإيجار", "قيمة الإيجار", "الأجرة"]),
+        ("assetValue", ["asset value", "book value", "قيمة الأصل", "القيمة الدفترية"]),
+        ("depreciation", ["depreciation", "الإهلاك", "الاستهلاك المحاسبي"]),
+        ("quantityTotal", ["total quantity", "إجمالي الكمية"]),
+        ("itemsCount", ["items count", "number of items", "عدد الأصناف", "عدد البنود"]),
     ]
 
     /// Display order for the canonical summary.
     private static let summaryOrder = [
-        "seller", "vatNumber", "crNumber", "client", "clientVat",
-        "invoiceNumber", "date", "dueDate", "subtotal", "discount",
-        "taxRate", "tax", "total", "paid", "remaining", "currency",
-        "paymentMethod", "bank", "iban", "account", "phone", "email", "address", "city",
+        "documentType", "seller", "branch", "sellerAddress", "vatNumber",
+        "crNumber", "nationalAddress", "postalCode", "district", "street",
+        "buildingNumber", "additionalNumber", "unitNumber", "city", "region",
+        "country", "phone", "email", "client", "clientAddress",
+        "shippingAddress", "clientVat", "clientCr", "clientPhone",
+        "clientEmail", "idNumber", "passport", "invoiceNumber", "date",
+        "issueTime", "supplyDate", "dueDate", "poNumber", "orderNumber",
+        "quotationNumber", "deliveryNote", "reference", "uuid",
+        "contractNumber", "fileNumber", "receiptNumber", "voucherNumber",
+        "bookingNumber", "policyNumber", "claimNumber", "patientId",
+        "doctor", "diagnosis", "subtotal", "discount", "discountRate",
+        "taxableAmount", "exemptAmount", "zeroRatedAmount", "taxRate", "tax",
+        "gst", "hst", "pst", "qst", "salesTax", "exciseTax", "customsDuty",
+        "withholdingTax", "stampDuty", "municipalTax", "tourismFee", "zakat",
+        "shipping", "deliveryFee", "serviceCharge", "tip", "lateFee",
+        "interest", "rounding", "total", "amountInWords", "paid", "deposit",
+        "advance", "installment", "remaining", "change", "cash", "currency",
+        "exchangeRate", "paymentMethod", "paymentTerms", "transactionNumber",
+        "cardLast4", "bank", "beneficiary", "iban", "swift", "account",
+        "quantityTotal", "itemsCount", "weight", "hsCode", "countryOfOrigin",
+        "serialNumber", "imei", "plateNumber", "chassisNumber", "odometer",
+        "meterNumber", "previousReading", "currentReading", "consumption",
+        "tariff", "subscription", "billingPeriod", "tableNumber", "guests",
+        "roomNumber", "checkIn", "checkOut", "flightNumber", "seat",
+        "deductible", "copay", "rent", "assetValue", "depreciation",
+        "warranty", "returnPolicy", "terms", "notes", "preparedBy",
+        "approvedBy", "salesperson", "cashier", "terminal", "name",
+        "address", "signature",
     ]
 
     private static func canonicalKey(forLabel label: String) -> String? {
@@ -1443,6 +1582,121 @@ enum InvoiceExtractor {
         return nil
     }
 
+
+    /// Identifier/totals scan over raw invoice text (Arabic + English):
+    /// fills canonical fields that column pairing could not reach.
+    private static func scanKnownFields(_ rawText: String) -> [String: String] {
+        let text = westernDigits(rawText)
+        var out: [String: String] = [:]
+        func first(_ pattern: String) -> String? {
+            OCRService.matches(pattern, text).first
+        }
+        if let v = first(#"\b3\d{14}\b"#) { out["vatNumber"] = v }
+        if let v = first(#"\b10\d{8}\b"#) { out["crNumber"] = v }
+        if let v = first(#"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b"#) { out["iban"] = v }
+        if let v = first(#"\b[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b"#),
+           text.lowercased().contains("swift") { out["swift"] = v }
+        if let v = first(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#) {
+            out["email"] = v
+        }
+        if let v = first(#"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"#) {
+            out["uuid"] = v
+        }
+        if let v = first(#"(?i)\b(?:INV|BILL|TAX)[-/ ]?\d[\w-/]*"#) {
+            out["invoiceNumber"] = v.replacingOccurrences(of: " ", with: "-")
+        }
+        // Money label with amount on either side within the same line.
+        let money = #"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#
+        let totals: [(String, [String])] = [
+            ("total", ["الإجمالي المستحق", "المبلغ الإجمالي المستحق",
+                       "total including vat", "grand total", "amount payable",
+                       "total due", "invoice total", "net total"]),
+            ("tax", ["إجمالي ضريبة القيمة المضافة", "ضريبة القيمة المضافة",
+                     "total vat", "vat amount", "total tax", "tax amount"]),
+            ("taxableAmount", ["المبلغ الخاضع للضريبة", "taxable amount"]),
+            ("discount", ["إجمالي الخصومات", "إجمالي الخصم", "total discount"]),
+            ("subtotal", ["إجمالي المبلغ قبل الخصم والضريبة",
+                          "المبلغ قبل الضريبة", "subtotal", "sub total"]),
+            ("paid", ["المبلغ المدفوع", "إجمالي المدفوع", "amount paid", "total paid"]),
+            ("remaining", ["المبلغ المتبقي", "الرصيد المتبقي",
+                           "balance due", "remaining balance"]),
+            ("shipping", ["رسوم الشحن", "shipping fee", "shipping cost"]),
+            ("deliveryFee", ["رسوم التوصيل", "delivery fee"]),
+        ]
+        for line in text.components(separatedBy: .newlines) {
+            let low = line.lowercased()
+            for (key, labels) in totals where out[key] == nil {
+                if labels.contains(where: { low.contains($0.lowercased()) }),
+                   let amt = OCRService.matches(money, line).last {
+                    out[key] = amt
+                }
+            }
+            if out["taxRate"] == nil,
+               low.contains("ضريبة") || low.contains("vat") || low.contains("tax"),
+               let rate = OCRService.matches(#"\d+(?:\.\d+)?\s*%"#, line).first {
+                out["taxRate"] = rate
+            }
+        }
+        return out
+    }
+
+
+    /// Rebuild items from a cell-by-cell table: a name line followed
+    /// (within a few lines) by qty and money cells. Unit price is the
+    /// value satisfying qty × unit − discount = amount-before-tax.
+    private static func tableItems(from lines: [String]) -> [InvoiceItem] {
+        var items: [InvoiceItem] = []
+        let moneyRe = #"^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$|^\d+\.\d{1,2}$"#
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            let isName = line.range(of: #"[A-Za-z\u0600-\u06FF]{3,}"#,
+                                    options: .regularExpression) != nil
+                && canonicalKey(forLabel: line) == nil
+                && !isTableHeader(line) && !isInvoiceTitle(line)
+                && !line.contains("تنويه") && !line.contains("استرجاع")
+                && !line.contains("الضمان") && !line.contains("شركة")
+                && field(from: line) == nil
+            guard isName else { i += 1; continue }
+            // Gather following cells until a totals label or 10 lines.
+            var cells: [String] = []
+            var j = i + 1
+            while j < lines.count, j <= i + 10 {
+                let c = westernDigits(lines[j])
+                    .trimmingCharacters(in: .whitespaces)
+                if let k = canonicalKey(forLabel: lines[j]),
+                   ["total", "tax", "subtotal", "discount"].contains(k) { break }
+                cells.append(c); j += 1
+            }
+            let moneys = cells.flatMap {
+                OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#, $0)
+            }.compactMap { Double($0.replacingOccurrences(of: ",", with: "")) }
+            let qty = cells.first {
+                $0.range(of: #"^\d+(?:\.\d+)?$"#, options: .regularExpression) != nil
+            }.flatMap { Double($0) }
+            guard moneys.count >= 3, let qty, qty > 0, qty <= 10000 else {
+                i += 1; continue
+            }
+            var unit: Double?
+            outer: for u in moneys.dropLast() {
+                for d in moneys where d < u * qty {
+                    if moneys.contains(where: {
+                        abs(qty * u - d - $0) < 0.01 && $0 != u
+                    }) { unit = u; break outer }
+                }
+            }
+            let amount = moneys.last!
+            items.append(InvoiceItem(
+                name: line,
+                quantity: qty == qty.rounded() ? String(Int(qty)) : String(qty),
+                unitPrice: unit.map { String(format: "%.2f", $0) },
+                amount: String(format: "%.2f", amount),
+                raw: line))
+            i = j
+        }
+        return items
+    }
+
     static func extract(from text: String) -> InvoiceData {
         var data = InvoiceData()
         let pages = splitPages(text)
@@ -1458,8 +1712,71 @@ enum InvoiceExtractor {
                 let line = page.lines[i]
                 let next = i + 1 < page.lines.count ? page.lines[i + 1] : nil
                 if isTableHeader(line) { i += 1; continue }
+                // Combined line: "الرقم الضريبي: 3100… | السجل التجاري: 1010…"
+                // / "VAT: … | CR: …" — both sides are known fields.
+                if line.contains("|") {
+                    let sides = line.components(separatedBy: "|")
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                    let parsed = sides.compactMap { field(from: $0) }
+                    if sides.count >= 2, parsed.count == sides.count,
+                       parsed.allSatisfy({ $0.key != nil }) {
+                        section.fields += parsed; i += 1; continue
+                    }
+                }
                 if let f = field(from: line) {
                     section.fields.append(f); i += 1; continue
+                }
+                // Label block then value block (multi-column PDF text
+                // layer): labels in a run, values in a run after them —
+                // and sometimes the first values sit BEFORE the labels
+                // (Arabic buyer block). Zip them in order.
+                if labelOnlyKey(line) != nil {
+                    var labels: [(key: String, label: String)] = []
+                    var j = i
+                    while j < page.lines.count,
+                          let k = labelOnlyKey(page.lines[j]) {
+                        labels.append((k, page.lines[j].trimmingCharacters(
+                            in: CharacterSet(charactersIn: ":： "))))
+                        j += 1
+                    }
+                    if labels.count >= 2 {
+                        var following: [String] = []
+                        var m = j
+                        while m < page.lines.count,
+                              following.count < labels.count,
+                              labelOnlyKey(page.lines[m]) == nil,
+                              !isTableHeader(page.lines[m]),
+                              field(from: page.lines[m]) == nil {
+                            following.append(page.lines[m]); m += 1
+                        }
+                        let beforeCount = labels.count - following.count
+                        if beforeCount == 0 {
+                            for (idx, lab) in labels.enumerated() {
+                                section.fields.append(InvoiceField(
+                                    key: lab.key, label: lab.label,
+                                    value: following[idx]))
+                            }
+                            i = m; continue
+                        }
+                        if beforeCount > 0,
+                           section.lines.count >= beforeCount {
+                            let before = Array(section.lines.suffix(beforeCount))
+                            let bad = before.contains {
+                                $0.contains("تنويه") || $0.contains("وهمية")
+                                    || $0.lowercased().contains("disclaimer")
+                            }
+                            if !bad {
+                                section.lines.removeLast(beforeCount)
+                                let values = before + following
+                                for (idx, lab) in labels.enumerated() {
+                                    section.fields.append(InvoiceField(
+                                        key: lab.key, label: lab.label,
+                                        value: values[idx]))
+                                }
+                                i = m; continue
+                            }
+                        }
+                    }
                 }
                 if let key = labelOnlyKey(line), let next,
                    labelOnlyKey(next) == nil, !isTableHeader(next),
@@ -1498,6 +1815,37 @@ enum InvoiceExtractor {
             for f in section.fields {
                 if let key = f.key, byKey[key] == nil { byKey[key] = f }
             }
+        }
+        // Drop mispairings: money fields must hold an amount, party
+        // names must not be disclaimer/terms text, dates must hold digits.
+        let moneyKeys: Set<String> = ["subtotal", "discount", "taxableAmount",
+            "exemptAmount", "zeroRatedAmount", "tax", "gst", "hst", "pst",
+            "qst", "salesTax", "exciseTax", "customsDuty", "withholdingTax",
+            "stampDuty", "municipalTax", "tourismFee", "zakat", "shipping",
+            "deliveryFee", "serviceCharge", "tip", "lateFee", "interest",
+            "rounding", "total", "paid", "deposit", "advance", "installment",
+            "remaining", "change", "cash", "rent", "deductible", "copay"]
+        for (key, f) in Array(byKey) {
+            let v = f.value
+            if moneyKeys.contains(key), amountValue(v) == nil {
+                byKey.removeValue(forKey: key)
+            } else if ["seller", "client"].contains(key),
+                      v.contains("تنويه") || v.contains("وهمية")
+                        || v.contains("استرجاع") || v.count > 80 {
+                byKey.removeValue(forKey: key)
+            } else if ["date", "dueDate", "supplyDate"].contains(key),
+                      v.range(of: #"\d"#, options: .regularExpression) == nil {
+                byKey.removeValue(forKey: key)
+            }
+        }
+        // Regex scan of the invoice text fills anything pairing missed
+        // (totals blocks, identifiers) — only into empty slots.
+        let scopedText = scoped.map {
+            ($0.fields.map { "\($0.label): \($0.value)" } + $0.lines)
+                .joined(separator: "\n")
+        }.joined(separator: "\n")
+        for (key, value) in scanKnownFields(scopedText) where byKey[key] == nil {
+            byKey[key] = InvoiceField(key: key, label: key, value: value)
         }
         data.summary = summaryOrder.compactMap { byKey[$0] }
 
@@ -1563,7 +1911,35 @@ enum InvoiceExtractor {
                 }
             }
         }
+        // Cell-by-cell item table (name / qty / unit / discount /
+        // before-tax / tax / total on separate lines) when the plain
+        // row parser found nothing.
+        if data.itemRows.isEmpty {
+            for section in scoped {
+                data.itemRows += tableItems(from: section.lines)
+            }
+        }
         data.items = data.itemRows.map { $0.raw }
+        // No raw fragments in the organised view: drop header cells,
+        // single characters and bare amounts already captured above.
+        let headerWords: Set<String> = ["وصف المنتج", "رمز الصنف", "الكمية",
+            "سعر الوحدة", "قبل الضريبة", "الضريبة", "الإجمالي", "الخصم",
+            "جدول الأصناف والمشتريات", "تفاصيل الفاتورة وبيانات المشتري",
+            "description", "sku", "qty", "quantity", "unit price",
+            "discount", "tax", "total", "#"]
+        for idx in data.sections.indices {
+            data.sections[idx].lines = data.sections[idx].lines.filter { line in
+                let t = line.trimmingCharacters(in: .whitespaces)
+                if t.count < 3 { return false }
+                if headerWords.contains(TextNormalizer.normalize(t)) { return false }
+                if t.range(of: #"^[\d,]+(?:\.\d{1,2})?\s*(?:ر\.س|SAR|SR)?$"#,
+                           options: .regularExpression) != nil,
+                   data.invoicePages.contains(data.sections[idx].pageNumber) {
+                    return false
+                }
+                return true
+            }
+        }
         return data
     }
 }
