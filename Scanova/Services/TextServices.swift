@@ -1240,7 +1240,7 @@ enum InvoiceExtractor {
         ("preparedBy", ["prepared by", "issued by", "أعدها", "حررها", "منشئ الفاتورة"]),
         ("approvedBy", ["approved by", "اعتمدها", "المعتمد"]),
         ("salesperson", ["salesperson", "sales rep", "مندوب المبيعات", "البائع المسؤول"]),
-        ("cashier", ["cashier", "الكاشير", "أمين الصندوق"]),
+        ("cashier", ["cashier", "الكاشير", "كاشير", "أمين الصندوق"]),
         ("terminal", ["terminal", "pos", "نقطة البيع", "رقم الجهاز"]),
         ("tableNumber", ["table", "table number", "رقم الطاولة", "الطاولة"]),
         ("guests", ["guests", "covers", "عدد الضيوف", "عدد الأشخاص"]),
@@ -1544,7 +1544,9 @@ enum InvoiceExtractor {
         let cells = text.components(separatedBy: CharacterSet(charactersIn: "|\t"))
             .map { $0.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`"))) }.filter { !$0.isEmpty }
         if cells.count >= 2, let last = cells.last,
-           amountValue( last) != nil, last.range(of: money, options: .regularExpression) != nil {
+           amountValue( last) != nil,
+           last.range(of: #"^\d+(?:\.\d{1,2})?$"#, options: .regularExpression) != nil
+            || last.range(of: money, options: .regularExpression) != nil {
             let numbers = cells.dropFirst().filter { amountValue( $0) != nil }
             return InvoiceItem(name: cells[0],
                                quantity: numbers.count >= 3 ? numbers[0] : nil,
