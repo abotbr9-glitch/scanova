@@ -1981,8 +1981,14 @@ enum InvoiceExtractor {
                         // at least as well, the plain run was a
                         // heading/item line, not values: do not zip
                         // it in shifted by one field.
-                        if m < page.lines.count,
-                           pairingScore(labels, following + [page.lines[m]])
+                        var afterOnly = following
+                        var m2 = m
+                        while afterOnly.count < labels.count,
+                              m2 < page.lines.count {
+                            afterOnly.append(page.lines[m2]); m2 += 1
+                        }
+                        if afterOnly.count == labels.count,
+                           pairingScore(labels, afterOnly)
                                >= pairingScore(labels, values) {
                             section.lines += plains
                             i = j; continue
