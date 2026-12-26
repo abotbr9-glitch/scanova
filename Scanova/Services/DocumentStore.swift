@@ -147,7 +147,7 @@ final class DocumentStore: ObservableObject {
                     return
                 }
                 self.icloudStatus = .pendingUpload(
-                    ICloudBackup.pendingDescription(pending))
+                    ICloudBackup.pendingSummary(pending))
                 if !retried && pending.contains(where: { $0.reason != "uploading" }) {
                     retried = true
                     await Task.detached {
@@ -208,7 +208,12 @@ final class DocumentStore: ObservableObject {
         let index = Index(documents: documents, folders: folders,
                           signatures: signatures, reminders: reminders,
                           deletedIDs: deletedIDs)
-        if let data = try? JSONEncoder().encode(index) {
+        // Same encoding as the iCloud sync and write only on real
+        // change, so saving never churns index.json or its upload.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(index),
+           (try? Data(contentsOf: indexURL)) != data {
             try? data.write(to: indexURL, options: .atomic)
         }
         scheduleICloudSync()
