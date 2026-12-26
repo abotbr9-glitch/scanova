@@ -32,7 +32,7 @@ enum OCRService {
     static func configure(_ request: VNRecognizeTextRequest) {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
-        request.minimumTextHeightFraction = 0.01
+        request.minimumTextHeight = 0.01
         let supported = (try? VNRecognizeTextRequest
             .supportedRecognitionLanguages(
                 for: .accurate,
