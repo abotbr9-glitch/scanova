@@ -9,7 +9,7 @@ enum ICloudStatus: Equatable {
     /// Written into the iCloud container but the upload to Apple's
     /// servers has not finished yet: deleting the app now can still
     /// lose the copy, and the UI must say so plainly.
-    case pendingUpload
+    case pendingUpload(String)  // diagnostic: which files, why
     case synced(Date)
     case unavailable(String)  // precise reason, shown in the UI
     case failed(String)       // sync error; local files are untouched
@@ -116,16 +116,24 @@ enum ICloudBackup {
         }
     }
 
-    /// True only when every file in the cloud backup folder has
-    /// actually finished uploading to iCloud (not merely been written
-    /// into the local container). Non-ubiquitous files count as not
-    /// uploaded.
-    static func allUploaded(cloudRoot: URL) -> Bool {
+    /// One file that iCloud has not confirmed uploaded, with why.
+    struct PendingUpload: Equatable {
+        let name: String
+        let reason: String  // uploading / error / conflict / not-ubiquitous / not-uploaded
+    }
+
+    /// Files in the cloud backup folder iCloud has NOT confirmed
+    /// uploaded. Empty = truly complete. Values are read fresh every
+    /// call: URL resource values are cached, and a cached
+    /// "not uploaded" from right after the write kept the status
+    /// orange forever although the files were already in iCloud.
+    static func pendingUploads(cloudRoot: URL) -> [PendingUpload] {
         let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: cloudRoot.path),
-              !names.isEmpty else { return false }
+        guard let names = try? fm.contentsOfDirectory(atPath: cloudRoot.path)
+        else { return [PendingUpload(name: "index.json", reason: "missing")] }
+        var pending: [PendingUpload] = []
         var sawBackupFile = false
-        for name in names {
+        for name in names.sorted() {
             // A ".name.icloud" placeholder exists only because the file
             // IS in iCloud (just not downloaded here): uploaded.
             if name.hasPrefix(".") && name.hasSuffix(".icloud") {
@@ -133,25 +141,81 @@ enum ICloudBackup {
                 continue
             }
             if name.hasPrefix(".") { continue }  // temp files, .DS_Store
-            let url = cloudRoot.appendingPathComponent(name)
+            var url = cloudRoot.appendingPathComponent(name)
+            url.removeCachedResourceValue(forKeys: [
+                .isDirectoryKey, .isUbiquitousItemKey,
+                .ubiquitousItemIsUploadedKey, .ubiquitousItemIsUploadingKey,
+                .ubiquitousItemUploadingErrorKey,
+                .ubiquitousItemHasUnresolvedConflictsKey])
             guard let values = try? url.resourceValues(forKeys: [
                 .isDirectoryKey, .isUbiquitousItemKey,
                 .ubiquitousItemIsUploadedKey,
                 .ubiquitousItemIsUploadingKey,
-                .ubiquitousItemUploadingErrorKey])
-            else { return false }
+                .ubiquitousItemUploadingErrorKey,
+                .ubiquitousItemHasUnresolvedConflictsKey])
+            else {
+                pending.append(PendingUpload(name: name, reason: "unreadable"))
+                continue
+            }
             if values.isDirectory == true { continue }
             sawBackupFile = true
-            // The truth key is isUploaded: a file already in iCloud
-            // reports true even when a stale uploading error lingers
-            // from an earlier failed attempt (e.g. full storage).
-            guard values.isUbiquitousItem == true,
-                  values.ubiquitousItemIsUploading != true,
-                  values.ubiquitousItemIsUploaded == true
-                    || values.ubiquitousItemUploadingError == nil
-            else { return false }
+            if values.isUbiquitousItem != true {
+                pending.append(PendingUpload(name: name, reason: "not-ubiquitous"))
+            } else if values.ubiquitousItemHasUnresolvedConflicts == true {
+                // A conflict version blocks upload indefinitely.
+                pending.append(PendingUpload(name: name, reason: "conflict"))
+            } else if values.ubiquitousItemIsUploading == true {
+                pending.append(PendingUpload(name: name, reason: "uploading"))
+            } else if values.ubiquitousItemIsUploaded != true {
+                // Not uploaded and not uploading: a past error (e.g.
+                // storage was full) left it stranded; iCloud will not
+                // retry on its own. retryStrandedUploads rewrites it.
+                pending.append(PendingUpload(name: name, reason:
+                    values.ubiquitousItemUploadingError != nil
+                        ? "error" : "not-uploaded"))
+            }
         }
-        return sawBackupFile
+        if !sawBackupFile {
+            return [PendingUpload(name: "index.json", reason: "missing")]
+        }
+        return pending
+    }
+
+    static func allUploaded(cloudRoot: URL) -> Bool {
+        pendingUploads(cloudRoot: cloudRoot).isEmpty
+    }
+
+    /// Short diagnostic for the status line: count + first names/reasons.
+    static func pendingDescription(_ pending: [PendingUpload]) -> String {
+        let shown = pending.prefix(3)
+            .map { "\($0.name) [\($0.reason)]" }.joined(separator: ", ")
+        return pending.count > 3 ? "\(pending.count): \(shown)…"
+                                 : "\(pending.count): \(shown)"
+    }
+
+    /// Resolve conflict versions (keep the current file) and rewrite
+    /// stranded files byte-identically so iCloud uploads them again.
+    /// Modification dates are preserved so sync never bounces.
+    static func retryStrandedUploads(cloudRoot: URL) {
+        let fm = FileManager.default
+        for item in pendingUploads(cloudRoot: cloudRoot)
+        where item.reason != "uploading" && item.reason != "missing" {
+            let url = cloudRoot.appendingPathComponent(item.name)
+            if item.reason == "conflict" {
+                try? NSFileVersion.removeOtherVersionsOfItem(at: url)
+                if let current = NSFileVersion.currentVersionOfItem(at: url) {
+                    current.isResolved = true
+                }
+                continue
+            }
+            guard let data = try? Data(contentsOf: url) else { continue }
+            let date = modificationDate(url)
+            try? coordinatedWrite(data, to: url)
+            if let date {
+                try? fm.setAttributes([.modificationDate: date],
+                                      ofItemAtPath: url.path)
+            }
+        }
     }
 
     // MARK: Merge (pure, unit-tested)
@@ -191,7 +255,7 @@ enum ICloudBackup {
                 documents[i].folderID = target
             }
         }
-        documents.sort { ($0.modifiedAt, $1.id.uuidString) > ($1.modifiedAt, $0.id.uuidString) }
+        documents.sort { ($0.modifiedAt, $0.id.uuidString) > ($1.modifiedAt, $1.id.uuidString) }
 
         var signatures: [UUID: SignatureItem] = [:]
         for item in cloud.signatures + local.signatures { signatures[item.id] = item }
@@ -231,6 +295,19 @@ enum ICloudBackup {
         try fm.createDirectory(at: cloudRoot, withIntermediateDirectories: true)
         try fm.createDirectory(at: localRoot, withIntermediateDirectories: true)
 
+        // A conflict version of any backup file blocks its upload
+        // forever; keep the current version, drop the others.
+        if let names = try? fm.contentsOfDirectory(atPath: cloudRoot.path) {
+            for name in names where !name.hasPrefix(".") {
+                let url = cloudRoot.appendingPathComponent(name)
+                if (try? url.resourceValues(forKeys:
+                    [.ubiquitousItemHasUnresolvedConflictsKey]))?
+                    .ubiquitousItemHasUnresolvedConflicts == true {
+                    try? NSFileVersion.removeOtherVersionsOfItem(at: url)
+                    NSFileVersion.currentVersionOfItem(at: url)?.isResolved = true
+                }
+            }
+        }
         let localIndex = readIndex(localRoot) ?? DocumentStore.Index()
         downloadIfNeeded(cloudRoot.appendingPathComponent("index.json"))
         let cloudIndex = readIndex(cloudRoot) ?? DocumentStore.Index()
