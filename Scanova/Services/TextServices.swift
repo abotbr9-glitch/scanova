@@ -1302,7 +1302,9 @@ enum InvoiceExtractor {
     ]
 
     private static func canonicalKey(forLabel label: String) -> String? {
-        let n = TextNormalizer.normalize(label)
+        var cleaned = label
+        if let r = cleaned.range(of: " (") { cleaned = String(cleaned[..<r.lowerBound]) }
+        let n = TextNormalizer.normalize(cleaned)
             .trimmingCharacters(in: CharacterSet(charactersIn: " .#"))
         for (key, labels) in labelKeys {
             for candidate in labels {
@@ -1371,8 +1373,12 @@ enum InvoiceExtractor {
     private static func isTableHeader(_ line: String) -> Bool {
         let n = TextNormalizer.normalize(line)
         let words: Set<String> = ["item", "qty", "quantity", "unit",
-            "unit price", "amount", "description", "الصنف", "الكميه",
-            "سعر الوحده", "المبلغ", "البيان", "الوصف"]
+            "unit price", "amount", "description", "sku", "discount",
+            "tax", "total", "before tax", "الصنف", "الكميه",
+            "سعر الوحده", "المبلغ", "البيان", "الوصف", "الاجمالي",
+            "الخصم", "قبل الضريبه", "الضريبه", "رمز الصنف",
+            "وصف المنتج / الخدمه", "وصف المنتج", "جدول الاصناف والمشتريات",
+            "تفاصيل الفاتوره وبيانات المشتري", "#"]
         if words.contains(n) { return true }
         let cells = n.components(separatedBy: "|")
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -1625,6 +1631,8 @@ enum InvoiceExtractor {
         ]
         for line in text.components(separatedBy: .newlines) {
             let low = line.lowercased()
+                .replacingOccurrences(of: "(", with: " ")
+                .replacingOccurrences(of: ")", with: " ")
             for (key, labels) in totals where out[key] == nil {
                 if labels.contains(where: { low.contains($0.lowercased()) }),
                    let amt = OCRService.matches(money, line).last {
@@ -1763,7 +1771,25 @@ enum InvoiceExtractor {
                             let before = Array(section.lines.suffix(beforeCount))
                             let bad = before.contains {
                                 $0.contains("تنويه") || $0.contains("وهمية")
+                                    || $0.contains("تفاصيل") || $0.contains("جدول")
                                     || $0.lowercased().contains("disclaimer")
+                            }
+                            if bad, following.count == labels.count - 1 {
+                                // Heading sat before the block; the real
+                                // values are the following run plus the
+                                // next plain line after it.
+                                var values = following
+                                if m < page.lines.count {
+                                    values.append(page.lines[m]); m += 1
+                                }
+                                if values.count == labels.count {
+                                    for (idx, lab) in labels.enumerated() {
+                                        section.fields.append(InvoiceField(
+                                            key: lab.key, label: lab.label,
+                                            value: values[idx]))
+                                    }
+                                    i = m; continue
+                                }
                             }
                             if !bad {
                                 section.lines.removeLast(beforeCount)
@@ -1844,8 +1870,15 @@ enum InvoiceExtractor {
             ($0.fields.map { "\($0.label): \($0.value)" } + $0.lines)
                 .joined(separator: "\n")
         }.joined(separator: "\n")
-        for (key, value) in scanKnownFields(scopedText) where byKey[key] == nil {
-            byKey[key] = InvoiceField(key: key, label: key, value: value)
+        for (key, value) in scanKnownFields(scopedText) {
+            if byKey[key] == nil {
+                byKey[key] = InvoiceField(key: key, label: key, value: value)
+            } else if ["total", "subtotal", "tax", "discount"].contains(key),
+                      let scanned = amountValue(value),
+                      let existing = byKey[key].flatMap({ amountValue($0.value) }),
+                      scanned > existing, existing < 100 {
+                byKey[key] = InvoiceField(key: key, label: key, value: value)
+            }
         }
         data.summary = summaryOrder.compactMap { byKey[$0] }
 
@@ -1914,9 +1947,11 @@ enum InvoiceExtractor {
         // Cell-by-cell item table (name / qty / unit / discount /
         // before-tax / tax / total on separate lines) when the plain
         // row parser found nothing.
-        if data.itemRows.isEmpty {
-            for section in scoped {
-                data.itemRows += tableItems(from: section.lines)
+        for section in scoped {
+            for row in tableItems(from: section.lines)
+            where !data.itemRows.contains(where: {
+                $0.name == row.name && $0.amount == row.amount }) {
+                data.itemRows.append(row)
             }
         }
         data.items = data.itemRows.map { $0.raw }
