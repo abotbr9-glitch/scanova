@@ -628,6 +628,11 @@ struct InvoiceView: View {
     @State private var saved = false
     @State private var saveFailed = false
     @State private var shareItems: [Any]?
+    private func warningText(_ w: String) -> String {
+        let parts = w.components(separatedBy: "||")
+        if parts.count == 2 { return l.ar ? parts[0] : parts[1] }
+        return w
+    }
     var body: some View {
         Form {
             Button { pickDoc = true } label: {
@@ -662,7 +667,9 @@ struct InvoiceView: View {
                                 "\(Int((c * 100).rounded()))٪")
                         }
                         ForEach(warnings, id: \.self) { w in
-                            Label(w, systemImage: "exclamationmark.triangle.fill")
+                            // One language only: warnings carry
+                            // "arabic||english"; show the app language.
+                            Label(warningText(w), systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange).font(.subheadline)
                         }
                     }
@@ -1155,10 +1162,26 @@ struct ExpensesView: View {
                              "All saved invoices: \(entries.count) — total \(money(entries.reduce(0){$0+$1.total}))"))
                         .foregroundStyle(.secondary)
                 }
-                Section(l.s("حسب البائع", "By seller")) {
-                    ForEach(ExpensesAggregator.bySeller(entries), id: \.seller) { row in
-                        HStack { Text(row.seller); Spacer()
-                            Text("\(money(row.total)) (\(row.count))").bold() }
+                // All invoices first, each row fully labelled:
+                // seller, invoice number, date, total, remaining.
+                Section(l.s("كل الفواتير", "All invoices")) {
+                    ForEach(entries) { e in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack { Text(e.seller).bold(); Spacer()
+                                Text(money(e.total)).bold() }
+                            HStack {
+                                Text([e.number,
+                                      e.date.formatted(date: .abbreviated, time: .omitted)]
+                                        .compactMap { $0 }.joined(separator: " — "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                if e.remaining > 0 {
+                                    Text(l.s("المتبقي: \(money(e.remaining))",
+                                             "Remaining: \(money(e.remaining))"))
+                                        .font(.caption).bold().foregroundStyle(.red)
+                                }
+                            }
+                        }
                     }
                 }
                 let unpaid = ExpensesAggregator.unpaid(entries)
@@ -1174,13 +1197,10 @@ struct ExpensesView: View {
                             Text(money(unpaid.reduce(0){$0+$1.remaining})).bold() }
                     }
                 }
-                Section(l.s("كل الفواتير", "All invoices")) {
-                    ForEach(entries) { e in
-                        HStack { VStack(alignment: .leading) {
-                            Text(e.seller).bold()
-                            Text(e.date.formatted(date: .abbreviated, time: .omitted))
-                                .font(.caption).foregroundStyle(.secondary) }
-                            Spacer(); Text(money(e.total)).bold() }
+                Section(l.s("حسب البائع", "By seller")) {
+                    ForEach(ExpensesAggregator.bySeller(entries), id: \.seller) { row in
+                        HStack { Text(row.seller); Spacer()
+                            Text("\(money(row.total)) (\(row.count))").bold() }
                     }
                 }
             }

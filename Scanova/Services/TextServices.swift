@@ -2032,9 +2032,24 @@ enum InvoiceExtractor {
         }
 
         let invoiceSections = data.sections.filter(isInvoicePage)
+        // Several pages each carrying their own total are several
+        // separate invoices in one file (pharmacy / electricity /
+        // credit note / shipping), not one invoice: the summary,
+        // items, total and the saved expense come from the FIRST
+        // invoice page only, and every other page stays separate in
+        // its own section below — fields never mix between pages.
+        // A single invoice spanning pages has only one total page,
+        // so it still scopes across all its pages.
+        let pagesWithTotal = invoiceSections.filter { section in
+            section.fields.contains {
+                $0.key == "total" && amountValue($0.value) != nil
+            }
+        }
+        let multiInvoice = pagesWithTotal.count >= 2
         // No page looks like an invoice: treat the whole file as one
         // invoice (single scanned invoice without headings).
-        let scoped = invoiceSections.isEmpty ? data.sections : invoiceSections
+        let scoped = multiInvoice ? [pagesWithTotal[0]]
+            : (invoiceSections.isEmpty ? data.sections : invoiceSections)
         data.invoicePages = scoped.map { $0.pageNumber }
 
         // Canonical summary from invoice pages only, first value wins,
@@ -2126,17 +2141,39 @@ enum InvoiceExtractor {
         data.summary = summaryOrder.compactMap { byKey[$0] }
 
         data.storeName = byKey["seller"]?.value
-        if data.storeName == nil, scoped.count == 1, data.sections.count == 1 {
-            // Single-invoice file with no seller label: its first plain
-            // line is the shop name (never from another page).
-            data.storeName = scoped.first?.lines.first {
-                let low = $0.lowercased()
-                return !low.contains("invoice") && !$0.contains("فاتورة")
-                    && isValidField(key: "seller", value: $0)
-                    && item(from: $0) == nil
+        if data.storeName == nil, scoped.count == 1 {
+            // No seller label on the scoped invoice page: the shop
+            // name is its title line ("فاتورة صيدلية - صيدلية الشفاء"
+            // / "INVOICE - Blue Ocean Electronics") or its first
+            // plain line — always from that same page, never another.
+            let lines = scoped.first?.lines ?? []
+            for line in lines {
+                let parts = line.components(separatedBy: " - ")
+                if parts.count >= 2,
+                   isInvoiceTitle(parts[0]) || parts[0].contains("فاتورة")
+                    || parts[0].lowercased().contains("invoice")
+                    || parts[0].lowercased().contains("credit note") {
+                    let name = parts.dropFirst().joined(separator: " - ")
+                        .trimmingCharacters(in: .whitespaces)
+                    if isValidField(key: "seller", value: name) {
+                        data.storeName = name; break
+                    }
+                }
+            }
+            if data.storeName == nil {
+                data.storeName = lines.first {
+                    let low = $0.lowercased()
+                    return !low.contains("invoice") && !$0.contains("فاتورة")
+                        && isValidField(key: "seller", value: $0)
+                        && item(from: $0) == nil
+                }
             }
             if let name = data.storeName {
-                data.summary.insert(InvoiceField(key: "seller", label: "Seller", value: name), at: 0)
+                // Seller sits right after the document type, before
+                // invoice number/date/total (summaryOrder position).
+                let at = data.summary.first?.key == "documentType" ? 1 : 0
+                data.summary.insert(InvoiceField(key: "seller", label: "Seller", value: name),
+                                    at: min(at, data.summary.count))
             }
         }
         data.invoiceNumber = byKey["invoiceNumber"].flatMap {
@@ -2222,13 +2259,17 @@ enum InvoiceExtractor {
         }
         // Arithmetic validation — flag, never silently fix.
         var warnings: [String] = []
+        if multiInvoice {
+            warnings.append("الملف فيه أكثر من فاتورة: الملخص والحفظ في مصروفاتي للصفحة الأولى، وباقي الصفحات معروضة منفصلة بالأسفل"
+                + "||This file holds several invoices: the summary and the saved expense are for the first page; the other pages are shown separately below")
+        }
         let itemSum = data.itemRows.compactMap { $0.amount.flatMap(amountValue) }
             .reduce(0, +)
         if let total = data.total, itemSum > 0 {
             let taxAmt = data.tax ?? 0
             if abs(itemSum - total) > max(1, total * 0.02),
                abs(itemSum + taxAmt - total) > max(1, total * 0.02) {
-                warnings.append("مجموع البنود لا يطابق الإجمالي / Items sum does not match total")
+                warnings.append("مجموع البنود لا يطابق الإجمالي||Items sum does not match total")
             }
         }
         for item in data.itemRows {
@@ -2244,17 +2285,17 @@ enum InvoiceExtractor {
             let disc = byKey["discount"].flatMap { amountValue($0.value) } ?? 0
             let taxAmt = data.tax ?? 0
             if abs(sub - disc + taxAmt - total) > max(1, total * 0.02) {
-                warnings.append("المجموع قبل الضريبة ناقص الخصم زائد الضريبة لا يطابق الإجمالي / Subtotal - discount + tax != total")
+                warnings.append("المجموع قبل الضريبة ناقص الخصم زائد الضريبة لا يطابق الإجمالي||Subtotal - discount + tax does not match total")
             }
         }
         if data.total == nil {
-            warnings.append("لم يُعثر على إجمالي مؤكد / No confirmed total found")
+            warnings.append("لم يُعثر على إجمالي مؤكد||No confirmed total found")
         }
         if !rejectedKeys.isEmpty {
             // Wrong-type values were dropped, not displayed as fact.
             warnings.append("حقول تحتاج مراجعة (قيم غير مؤكدة لم تُعتمد): "
                 + rejectedKeys.joined(separator: "، ")
-                + " / Fields need review: "
+                + "||Fields need review (uncertain values not accepted): "
                 + rejectedKeys.joined(separator: ", "))
         }
         data.warnings = warnings
@@ -2313,12 +2354,24 @@ enum ExpensesAggregator {
                     .first { $0.key == "total" }
                     .flatMap { InvoiceExtractor.amountValue($0.value) }
             guard let total else { return nil }
-            let remaining = inv.summary.first { $0.key == "remaining" }
-                .flatMap { InvoiceExtractor.amountValue($0.value) } ?? 0
+            func field(_ key: String) -> String? {
+                inv.summary.first { $0.key == key }?.value
+                    ?? inv.sections.flatMap { $0.fields }
+                        .first { $0.key == key }?.value
+            }
+            let remaining = field("remaining")
+                .flatMap { InvoiceExtractor.amountValue($0) } ?? 0
+            // Seller/date/number fall back to the summary and then
+            // the document title, so an entry never shows as a bare
+            // number with no name.
+            let seller = inv.storeName ?? field("seller")
+                ?? (doc.title.isEmpty ? "—" : doc.title)
             return ExpenseEntry(id: doc.id,
-                                seller: inv.storeName ?? inv.summary.first { $0.key == "seller" }?.value ?? "—",
-                                number: inv.invoiceNumber,
-                                date: parseDate(inv.dateText) ?? doc.createdAt,
+                                seller: seller,
+                                number: inv.invoiceNumber ?? field("invoiceNumber"),
+                                date: parseDate(inv.dateText)
+                                    ?? parseDate(field("date"))
+                                    ?? doc.createdAt,
                                 total: total, remaining: remaining)
         }.sorted { $0.date > $1.date }
     }

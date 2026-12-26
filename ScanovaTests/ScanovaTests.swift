@@ -1611,4 +1611,103 @@ final class ICloudBackupTests: XCTestCase {
         XCTAssertEqual(ok.summary.first { $0.key == "signature" }?.value,
                        "سلطان الشراري")
     }
+
+    // Multi-invoice file (paxdoc-invoices-multi2 layout): pharmacy /
+    // electricity / credit note / shipping pages must not mix —
+    // summary, items, total and the saved expense are page 1 only,
+    // every other page keeps its own fields in its own section.
+    func testMultiInvoicePagesDoNotMix() {
+        let page1 = """
+        فاتورة صيدلية - صيدلية الشفاء
+        رقم الفاتورة: PH-77120
+        التاريخ: 24/12/2026
+        العميل: نورة سعد القحطاني
+        فيتامين د | 1 | 85 | 85
+        مسكن ألم | 2 | 22 | 44
+        المجموع: 129.00
+        الضريبة: 19.35
+        الإجمالي: 148.35
+        المدفوع: 148.35
+        """
+        let page2 = """
+        فاتورة كهرباء - شركة الطاقة
+        رقم الحساب: 1002003004
+        الإجمالي المستحق: 187.45
+        """
+        let page3 = """
+        CREDIT NOTE - Tech Supplies Ltd
+        Credit Note No: CN-2026-118
+        Date: 2026-12-22
+        Customer: Omar Khalid
+        Returned Laptop Stand | 1 | 300 | 300
+        Subtotal: 300.00
+        VAT 15%: 45.00
+        Total Credit: -345.00
+        """
+        let page4 = """
+        فاتورة شحن - شركة البرق للشحن
+        أجور الشحن: 65.00
+        الإجمالي: 92.00
+        المدفوع: 92.00
+        """
+        let data = InvoiceExtractor.extract(
+            from: [page1, page2, page3, page4].joined(separator: "\u{000C}"))
+        XCTAssertEqual(data.total, 148.35)
+        XCTAssertEqual(data.invoiceNumber, "PH-77120")
+        XCTAssertEqual(data.storeName, "صيدلية الشفاء")
+        XCTAssertEqual(data.summary.first { $0.key == "seller" }?.value,
+                       "صيدلية الشفاء")
+        // Summary order: seller before invoice number before total.
+        let keys = data.summary.compactMap { $0.key }
+        XCTAssertLessThan(keys.firstIndex(of: "seller") ?? 99,
+                          keys.firstIndex(of: "invoiceNumber") ?? 99)
+        XCTAssertLessThan(keys.firstIndex(of: "invoiceNumber") ?? 99,
+                          keys.firstIndex(of: "total") ?? 99)
+        // Nothing from other pages in the summary or items.
+        let summaryText = data.summary.map { $0.value }.joined(separator: " ")
+        XCTAssertFalse(summaryText.contains("Omar"), summaryText)
+        XCTAssertFalse(summaryText.contains("CN-2026-118"), summaryText)
+        XCTAssertEqual(Set(data.itemRows.map(\.name)),
+                       ["فيتامين د", "مسكن ألم"])
+        // Each page keeps its own section and its own total.
+        XCTAssertEqual(data.sections.count, 4)
+        XCTAssertTrue(data.warnings?.contains {
+            $0.contains("أكثر من فاتورة") } ?? false)
+        // Saved -> expenses: organised entry, page-1 values only.
+        var doc = ScanDocument(title: "multi", fileName: "m.pdf")
+        doc.savedInvoice = data
+        let entry = ExpensesAggregator.entries(from: [doc]).first
+        XCTAssertEqual(entry?.seller, "صيدلية الشفاء")
+        XCTAssertEqual(entry?.number, "PH-77120")
+        XCTAssertEqual(entry?.total, 148.35)
+        XCTAssertEqual(entry?.remaining, 0)
+    }
+
+    // English purchase invoice ordering + expenses remaining/date.
+    func testEnglishInvoiceOrderAndExpensesEntry() {
+        let data = InvoiceExtractor.extract(from: """
+        INVOICE - Blue Ocean Electronics
+        Invoice No: INV-EN-8842
+        Date: 2026-12-20
+        Customer: Sara Ahmed
+        Wireless Mouse | 2 | 120 | 240
+        USB-C Cable | 3 | 35 | 105
+        Subtotal: 345.00
+        VAT 15%: 51.75
+        Total: 396.75
+        Paid: 200.00
+        Remaining: 196.75
+        """)
+        XCTAssertEqual(data.storeName, "Blue Ocean Electronics")
+        XCTAssertEqual(data.total, 396.75)
+        let keys = data.summary.compactMap { $0.key }
+        XCTAssertLessThan(keys.firstIndex(of: "seller") ?? 99,
+                          keys.firstIndex(of: "total") ?? 99)
+        var doc = ScanDocument(title: "en", fileName: "e.pdf")
+        doc.savedInvoice = data
+        let entry = ExpensesAggregator.entries(from: [doc]).first
+        XCTAssertEqual(entry?.seller, "Blue Ocean Electronics")
+        XCTAssertEqual(entry?.remaining, 196.75)
+        XCTAssertEqual(entry?.total, 396.75)
+    }
 }
