@@ -1669,6 +1669,8 @@ enum InvoiceExtractor {
                 && !line.contains("تنويه") && !line.contains("استرجاع")
                 && !line.contains("الضمان") && !line.contains("شركة")
                 && field(from: line) == nil
+                && line.range(of: #"^[A-Za-z]{2,}[- ]?\d+$"#,
+                              options: .regularExpression) == nil
             guard isName else { i += 1; continue }
             // Gather following cells until a totals label or 10 lines.
             var cells: [String] = []
@@ -1679,6 +1681,17 @@ enum InvoiceExtractor {
                 if let k = canonicalKey(forLabel: lines[j]),
                    ["total", "tax", "subtotal", "discount"].contains(k) { break }
                 if labelOnlyKey(lines[j]) != nil { cells = []; break }
+                // Next item name ends this row.
+                let cellMoney = cells.flatMap {
+                    OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#, $0)
+                }.count
+                if cellMoney >= 2,
+                   lines[j].range(of: #"[A-Za-z\u0600-\u06FF]{3,}"#,
+                                  options: .regularExpression) != nil,
+                   lines[j].range(of: #"^[A-Za-z]{2,}[- ]?\d+$"#,
+                                  options: .regularExpression) == nil {
+                    break
+                }
                 cells.append(c); j += 1
                 let moneyCount = cells.flatMap {
                     OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#, $0)
