@@ -189,11 +189,14 @@ struct ICloudBackupCard: View {
                          "Backing up to iCloud… do not delete the app until it says the backup is complete."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-        case .pendingUpload:
+        case .pendingUpload(let detail):
             Label(l.s("الرفع إلى iCloud لم يكتمل بعد — لا تحذف التطبيق الآن. اتصل بالإنترنت وانتظر حتى يظهر «اكتمل النسخ».",
                       "Upload to iCloud has not finished yet — do not delete the app now. Connect to the internet and wait until it says the backup is complete."),
                   systemImage: "exclamationmark.icloud.fill")
                 .font(.caption.bold()).foregroundStyle(Theme.warning)
+            if !detail.isEmpty {
+                Text(detail).font(.caption2).foregroundStyle(.secondary)
+            }
         case .synced(let date):
             Label(l.s("اكتمل النسخ إلى iCloud: ", "Backup to iCloud complete: ")
                   + date.formatted(date: .abbreviated, time: .shortened),
