@@ -1302,6 +1302,10 @@ enum InvoiceExtractor {
     ]
 
     private static func canonicalKey(forLabel label: String) -> String? {
+        if label.contains("قبل الخصم") || label.contains("قبل الضريبة")
+            || label.lowercased().contains("before tax") { return "subtotal" }
+        if label.contains("شامل الضريبة")
+            || label.lowercased().contains("including vat") { return "total" }
         var cleaned = label
         if let r = cleaned.range(of: " (") { cleaned = String(cleaned[..<r.lowerBound]) }
         let n = TextNormalizer.normalize(cleaned)
@@ -1674,7 +1678,12 @@ enum InvoiceExtractor {
                     .trimmingCharacters(in: .whitespaces)
                 if let k = canonicalKey(forLabel: lines[j]),
                    ["total", "tax", "subtotal", "discount"].contains(k) { break }
+                if labelOnlyKey(lines[j]) != nil { cells = []; break }
                 cells.append(c); j += 1
+                let moneyCount = cells.flatMap {
+                    OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#, $0)
+                }.count
+                if moneyCount >= 5 { break }
             }
             let moneys = cells.flatMap {
                 OCRService.matches(#"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{1,2}"#, $0)
@@ -1733,6 +1742,50 @@ enum InvoiceExtractor {
                 }
                 if let f = field(from: line) {
                     section.fields.append(f); i += 1; continue
+                }
+                // Plain value run, then label run, then more values
+                // (Arabic buyer block): zip in order.
+                if labelOnlyKey(line) == nil {
+                    var plains: [String] = []
+                    var j = i
+                    while j < page.lines.count, plains.count < 6,
+                          labelOnlyKey(page.lines[j]) == nil,
+                          !isTableHeader(page.lines[j]),
+                          field(from: page.lines[j]) == nil {
+                        plains.append(page.lines[j]); j += 1
+                    }
+                    var labels: [(key: String, label: String)] = []
+                    var k = j
+                    while k < page.lines.count,
+                          let key = labelOnlyKey(page.lines[k]) {
+                        labels.append((key, page.lines[k].trimmingCharacters(
+                            in: CharacterSet(charactersIn: ":： "))))
+                        k += 1
+                    }
+                    if labels.count >= 2, !plains.isEmpty,
+                       plains.count < labels.count {
+                        var following: [String] = []
+                        var m = k
+                        while m < page.lines.count,
+                              following.count < labels.count - plains.count,
+                              labelOnlyKey(page.lines[m]) == nil,
+                              !isTableHeader(page.lines[m]),
+                              field(from: page.lines[m]) == nil {
+                            following.append(page.lines[m]); m += 1
+                        }
+                        let values = plains + following
+                        if values.count == labels.count,
+                           !plains.contains(where: {
+                               $0.contains("تفاصيل") || $0.contains("جدول")
+                                   || $0.contains("تنويه") }) {
+                            for (idx, lab) in labels.enumerated() {
+                                section.fields.append(InvoiceField(
+                                    key: lab.key, label: lab.label,
+                                    value: values[idx]))
+                            }
+                            i = m; continue
+                        }
+                    }
                 }
                 // Label block then value block (multi-column PDF text
                 // layer): labels in a run, values in a run after them —
