@@ -141,6 +141,7 @@ struct ICloudBackupCard: View {
                               icon: "icloud.and.arrow.down.fill") {
                     store.restoreFromICloud()
                 }
+                .buttonStyle(.borderless)
             }
             if store.icloudEnabled && store.icloudStatus != .syncing {
                 Button {
@@ -150,14 +151,20 @@ struct ICloudBackupCard: View {
                               "Back up now and verify completion"),
                           systemImage: "icloud.and.arrow.up.fill")
                         .font(.subheadline.bold())
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
             }
             if store.hasCloudBackup {
                 Button(role: .destructive) { confirmDelete = true } label: {
                     Label(l.s("حذف نسخة iCloud", "Delete the iCloud copy"),
                           systemImage: "trash")
                         .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
                 .confirmationDialog(
                     l.s("حذف نسخة iCloud؟ ملفاتك على الجهاز تبقى كما هي.",
                         "Delete the iCloud copy? Files on this device stay untouched."),
