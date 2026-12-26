@@ -1218,8 +1218,15 @@ final class ICloudBackupTests: XCTestCase {
         let pending = ICloudBackup.pendingUploads(cloudRoot: dir)
         XCTAssertEqual(pending.map(\.name), ["a.pdf", "index.json"])
         XCTAssertTrue(pending.allSatisfy { $0.reason == "not-ubiquitous" })
-        XCTAssertTrue(ICloudBackup.pendingDescription(pending)
-            .contains("index.json [not-ubiquitous]"))
+        // Summary for the user: count + reason only, never file names.
+        XCTAssertEqual(ICloudBackup.pendingSummary(pending), "2|retry")
+        XCTAssertFalse(ICloudBackup.pendingSummary(pending).contains("index.json"))
+        XCTAssertEqual(ICloudBackup.pendingSummary(
+            [ICloudBackup.PendingUpload(name: "a.pdf", reason: "uploading")]),
+            "1|uploading")
+        XCTAssertEqual(ICloudBackup.pendingSummary(
+            [ICloudBackup.PendingUpload(name: "a.pdf", reason: "error")]),
+            "1|error")
     }
 
     func testMergeOrderDeterministicForEqualDates() {
