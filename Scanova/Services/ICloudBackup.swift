@@ -124,17 +124,34 @@ enum ICloudBackup {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: cloudRoot.path),
               !names.isEmpty else { return false }
-        for name in names where !name.hasPrefix(".") {
+        var sawBackupFile = false
+        for name in names {
+            // A ".name.icloud" placeholder exists only because the file
+            // IS in iCloud (just not downloaded here): uploaded.
+            if name.hasPrefix(".") && name.hasSuffix(".icloud") {
+                sawBackupFile = true
+                continue
+            }
+            if name.hasPrefix(".") { continue }  // temp files, .DS_Store
             let url = cloudRoot.appendingPathComponent(name)
             guard let values = try? url.resourceValues(forKeys: [
-                .isUbiquitousItemKey, .ubiquitousItemIsUploadingKey,
-                .ubiquitousItemUploadingErrorKey]),
-                  values.isUbiquitousItem == true,
+                .isDirectoryKey, .isUbiquitousItemKey,
+                .ubiquitousItemIsUploadedKey,
+                .ubiquitousItemIsUploadingKey,
+                .ubiquitousItemUploadingErrorKey])
+            else { return false }
+            if values.isDirectory == true { continue }
+            sawBackupFile = true
+            // The truth key is isUploaded: a file already in iCloud
+            // reports true even when a stale uploading error lingers
+            // from an earlier failed attempt (e.g. full storage).
+            guard values.isUbiquitousItem == true,
                   values.ubiquitousItemIsUploading != true,
-                  values.ubiquitousItemUploadingError == nil
+                  values.ubiquitousItemIsUploaded == true
+                    || values.ubiquitousItemUploadingError == nil
             else { return false }
         }
-        return true
+        return sawBackupFile
     }
 
     // MARK: Merge (pure, unit-tested)
@@ -167,26 +184,28 @@ enum ICloudBackup {
         }
         let folders = foldersByID.values
             .filter { remap[$0.id] == nil }
-            .sorted { $0.createdAt < $1.createdAt }
+            .sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
         var documents = Array(docs.values)
         for i in documents.indices {
             if let fid = documents[i].folderID, let target = remap[fid] {
                 documents[i].folderID = target
             }
         }
-        documents.sort { $0.modifiedAt > $1.modifiedAt }
+        documents.sort { ($0.modifiedAt, $1.id.uuidString) > ($1.modifiedAt, $0.id.uuidString) }
 
         var signatures: [UUID: SignatureItem] = [:]
         for item in cloud.signatures + local.signatures { signatures[item.id] = item }
         var reminders: [UUID: ReminderItem] = [:]
         for item in cloud.reminders + local.reminders { reminders[item.id] = item }
 
+        // Sorted output: the encoded index must be byte-identical for
+        // identical content, or every sync rewrites it and re-uploads.
         return DocumentStore.Index(
             documents: documents,
             folders: folders,
-            signatures: Array(signatures.values),
-            reminders: Array(reminders.values),
-            deletedIDs: Array(tombstones))
+            signatures: signatures.values.sorted { $0.id.uuidString < $1.id.uuidString },
+            reminders: reminders.values.sorted { $0.id.uuidString < $1.id.uuidString },
+            deletedIDs: tombstones.sorted { $0.uuidString < $1.uuidString })
     }
 
     /// File names the merged index references (PDFs, page images, signatures).
@@ -225,11 +244,19 @@ enum ICloudBackup {
             let localExists = fm.fileExists(atPath: local.path)
             let cloudExists = fm.fileExists(atPath: cloud.path)
             if localExists && cloudExists {
+                // Identical bytes: touch nothing. Copying anyway (the
+                // old date-only check) gave the copy a fresh date, so
+                // the next sync copied it back the other way — every
+                // sync re-uploaded everything and the status could
+                // never turn green although the files were in iCloud.
+                if fm.contentsEqual(atPath: local.path, andPath: cloud.path) {
+                    continue
+                }
                 // Keep the newer copy on both sides.
                 let localDate = modificationDate(local) ?? .distantPast
                 let cloudDate = modificationDate(cloud) ?? .distantPast
-                if localDate > cloudDate { try copyReplacing(local, cloud) }
-                else if cloudDate > localDate { try copyReplacing(cloud, local) }
+                if localDate >= cloudDate { try copyReplacing(local, cloud) }
+                else { try copyReplacing(cloud, local) }
             } else if localExists {
                 try copyReplacing(local, cloud)
             } else if cloudExists {
@@ -239,9 +266,19 @@ enum ICloudBackup {
             // never invent or delete anything locally.
         }
 
-        let data = try JSONEncoder().encode(merged)
-        try data.write(to: localRoot.appendingPathComponent("index.json"), options: .atomic)
-        try coordinatedWrite(data, to: cloudRoot.appendingPathComponent("index.json"))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(merged)
+        // Write only on real change: rewriting an identical index
+        // starts a fresh upload and keeps the status yellow forever.
+        let localIndexURL = localRoot.appendingPathComponent("index.json")
+        if (try? Data(contentsOf: localIndexURL)) != data {
+            try data.write(to: localIndexURL, options: .atomic)
+        }
+        let cloudIndexURL = cloudRoot.appendingPathComponent("index.json")
+        if (try? Data(contentsOf: cloudIndexURL)) != data {
+            try coordinatedWrite(data, to: cloudIndexURL)
+        }
 
         // Mirror permanent deletions into iCloud only, after the merged
         // index is safely written on both sides.
@@ -294,6 +331,12 @@ enum ICloudBackup {
             _ = try fm.replaceItemAt(destination, withItemAt: temp)
         } else {
             try fm.moveItem(at: temp, to: destination)
+        }
+        // Keep the source date so the copy never looks "newer" than
+        // the original and bounces back on the next sync.
+        if let date = modificationDate(source) {
+            try? fm.setAttributes([.modificationDate: date],
+                                  ofItemAtPath: destination.path)
         }
     }
 
