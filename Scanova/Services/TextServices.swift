@@ -1071,6 +1071,10 @@ struct InvoiceItem: Identifiable, Codable, Hashable {
     var unitPrice: String?
     var amount: String?
     var raw: String
+    /// Hierarchical taxonomy category (ar/en key); unknown items keep
+    /// their original name verbatim with category "unknown".
+    var category: String?
+    var subcategory: String?
 }
 
 struct InvoiceData: Codable, Hashable {
@@ -1091,6 +1095,12 @@ struct InvoiceData: Codable, Hashable {
     var sections: [InvoicePageSection] = []
     /// 1-based numbers of the pages identified as invoice pages.
     var invoicePages: [Int] = []
+    /// Recognised document type key (taxInvoice, receipt, creditNote…).
+    var documentType: String?
+    /// 0...1 extraction confidence from field coverage + arithmetic.
+    var confidence: Double?
+    /// Honest validation flags (arithmetic mismatches, uncertain fields).
+    var warnings: [String]?
 
     /// Every saved label/value/item as one searchable string.
     var searchableText: String {
@@ -1917,7 +1927,10 @@ enum InvoiceExtractor {
         var byKey: [String: InvoiceField] = [:]
         for section in scoped {
             for f in section.fields {
-                if let key = f.key, byKey[key] == nil { byKey[key] = f }
+                guard let key = f.key else { continue }
+                if byKey[key] == nil { byKey[key] = f }
+                else if amountValue(byKey[key]!.value) == nil,
+                        amountValue(f.value) != nil { byKey[key] = f }
             }
         }
         // Drop mispairings: money fields must hold an amount, party
@@ -1940,6 +1953,36 @@ enum InvoiceExtractor {
             } else if ["date", "dueDate", "supplyDate"].contains(key),
                       v.range(of: #"\d"#, options: .regularExpression) == nil {
                 byKey.removeValue(forKey: key)
+            }
+        }
+        // Cash must be a plausible amount, never a long reference id
+        // (restaurant receipt: "النقدي: 2404053700112 RGA 7").
+        if let cash = byKey["cash"] {
+            let digits = cash.value.filter { $0.isNumber }
+            if digits.count > 9 || cash.value.contains(where: { $0.isLetter }) {
+                byKey.removeValue(forKey: "cash")
+                if byKey["reference"] == nil {
+                    byKey["reference"] = InvoiceField(key: "reference",
+                        label: "reference", value: cash.value)
+                }
+            }
+        }
+        // Cashier name must not swallow the date/time on the same line.
+        if let c = byKey["cashier"] {
+            var name = c.value
+            for d in OCRService.dates(in: westernDigits(name)) {
+                name = name.replacingOccurrences(of: d, with: "")
+            }
+            name = name.replacingOccurrences(
+                of: #"\b\d{1,2}:\d{2}(:\d{2})?\b"#, with: "",
+                options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: " صم:-"))
+            if name.isEmpty { byKey.removeValue(forKey: "cashier") }
+            else { byKey["cashier"] = InvoiceField(key: "cashier",
+                        label: c.label, value: name) }
+            if byKey["date"] == nil,
+               let d = OCRService.dates(in: westernDigits(c.value)).first {
+                byKey["date"] = InvoiceField(key: "date", label: "date", value: d)
             }
         }
         // Regex scan of the invoice text fills anything pairing missed
@@ -2032,6 +2075,63 @@ enum InvoiceExtractor {
             }
         }
         data.items = data.itemRows.map { $0.raw }
+        // Total fallback: summary/section total, else items+tax sum.
+        if data.total == nil {
+            data.total = data.summary.first { $0.key == "total" }
+                .flatMap { amountValue($0.value) }
+                ?? scoped.flatMap { $0.fields }
+                    .first { $0.key == "total" && amountValue($0.value) != nil }
+                    .flatMap { amountValue($0.value) }
+        }
+        // Taxonomy classification; unknown items preserved verbatim.
+        for i in data.itemRows.indices {
+            let c = InvoiceTaxonomy.classify(data.itemRows[i].name,
+                                             context: scopedText)
+            data.itemRows[i].category = c.category
+            data.itemRows[i].subcategory = c.subcategory
+        }
+        data.documentType = InvoiceTaxonomy.documentType(
+            text: scopedText, keys: Set(byKey.keys))
+        if byKey["documentType"] == nil, let dt = data.documentType {
+            data.summary.insert(InvoiceField(key: "documentType",
+                label: "documentType", value: dt), at: 0)
+        }
+        // Arithmetic validation — flag, never silently fix.
+        var warnings: [String]?
+        let itemSum = data.itemRows.compactMap { $0.amount.flatMap(amountValue) }
+            .reduce(0, +)
+        if let total = data.total, itemSum > 0 {
+            let taxAmt = data.tax ?? 0
+            if abs(itemSum - total) > max(1, total * 0.02),
+               abs(itemSum + taxAmt - total) > max(1, total * 0.02) {
+                warnings.append("مجموع البنود لا يطابق الإجمالي / Items sum does not match total")
+            }
+        }
+        for item in data.itemRows {
+            if let q = item.quantity.flatMap(amountValue),
+               let u = item.unitPrice.flatMap(amountValue),
+               let a = item.amount.flatMap(amountValue),
+               abs(q * u - a) > max(0.5, a * 0.02) {
+                warnings.append("كمية × سعر لا يطابق مبلغ بند: \(item.name)")
+            }
+        }
+        if let sub = byKey["subtotal"].flatMap({ amountValue($0.value) }),
+           let total = data.total {
+            let disc = byKey["discount"].flatMap { amountValue($0.value) } ?? 0
+            let taxAmt = data.tax ?? 0
+            if abs(sub - disc + taxAmt - total) > max(1, total * 0.02) {
+                warnings.append("المجموع قبل الضريبة ناقص الخصم زائد الضريبة لا يطابق الإجمالي / Subtotal - discount + tax != total")
+            }
+        }
+        if data.total == nil {
+            warnings.append("لم يُعثر على إجمالي مؤكد / No confirmed total found")
+        }
+        data.warnings = warnings
+        let covered = ["seller", "invoiceNumber", "date", "total", "tax"]
+            .filter { byKey[$0] != nil }.count
+        data.confidence = min(1, Double(covered) / 5 * 0.7
+            + (data.itemRows.isEmpty ? 0 : 0.2)
+            + (warnings.isEmpty ? 0.1 : 0))
         // No raw fragments in the organised view: drop header cells,
         // single characters and bare amounts already captured above.
         let headerWords: Set<String> = ["وصف المنتج", "رمز الصنف", "الكمية",
@@ -2064,7 +2164,14 @@ struct ExpenseEntry: Identifiable {
 enum ExpensesAggregator {
     static func entries(from docs: [ScanDocument]) -> [ExpenseEntry] {
         docs.compactMap { doc in
-            guard let inv = doc.savedInvoice, let total = inv.total else { return nil }
+            guard let inv = doc.savedInvoice else { return nil }
+            let total = inv.total
+                ?? inv.summary.first { $0.key == "total" }
+                    .flatMap { InvoiceExtractor.amountValue($0.value) }
+                ?? inv.sections.flatMap { $0.fields }
+                    .first { $0.key == "total" }
+                    .flatMap { InvoiceExtractor.amountValue($0.value) }
+            guard let total else { return nil }
             let remaining = inv.summary.first { $0.key == "remaining" }
                 .flatMap { InvoiceExtractor.amountValue($0.value) } ?? 0
             return ExpenseEntry(id: doc.id,
@@ -2096,5 +2203,71 @@ enum ExpensesAggregator {
             if let d = f.date(from: cleaned) { return d }
         }
         return nil
+    }
+}
+
+// MARK: - Universal taxonomy & document-type recognition (on-device)
+// Hierarchical, expandable by adding keyword rows; unknown items are
+// preserved verbatim with category "unknown", never discarded or
+// force-fitted. Standards alignment (UNSPSC/GS1/ETIM/ISIC) is by
+// category naming only — no external dataset is bundled or claimed.
+enum InvoiceTaxonomy {
+    static let categories: [(category: String, subcategory: String, words: [String])] = [
+        ("food", "restaurant", ["مطعم","دجاج","رز","أرز","خبز","عصير","قهوة","شاي","بيتزا","برجر","لحم","سمك","restaurant","chicken","rice","coffee","pizza","burger","meal"]),
+        ("food", "grocery", ["حليب","جبن","بيض","خضار","فاكهة","سكر","زيت","دقيق","milk","cheese","egg","grocery","vegetable","fruit"]),
+        ("clothing", "fashion", ["قميص","بنطلون","فستان","حذاء","عباية","ثوب","حقيبة","ساعة","عطر","shirt","dress","shoes","perfume","watch","bag"]),
+        ("electronics", "devices", ["جوال","هاتف","لابتوب","كمبيوتر","شاشة","طابعة","كاميرا","تلفزيون","phone","laptop","computer","monitor","printer","camera","tv"]),
+        ("electronics", "software", ["برنامج","اشتراك","سحابة","software","subscription","cloud","license","رخصة برنامج"]),
+        ("furniture", "home", ["كنب","طاولة","كرسي","سرير","ثلاجة","غسالة","مكيف","sofa","table","chair","fridge","furniture","أثاث"]),
+        ("healthcare", "medical", ["دواء","صيدلية","مستشفى","عيادة","تحليل","أسنان","medicine","pharmacy","hospital","clinic","dental","lab"]),
+        ("construction", "materials", ["أسمنت","حديد","خشب","دهان","زجاج","ألمنيوم","سباكة","كهرباء مواد","cement","steel","wood","paint","glass","construction","مقاولات"]),
+        ("automotive", "vehicle", ["سيارة","إطار","بطارية","بنزين","ديزل","صيانة سيارة","قطع غيار","car","tire","battery","fuel","vehicle","spare"]),
+        ("agriculture", "farming", ["بذور","سماد","مبيد","أعلاف","مواشي","ري","seed","fertilizer","livestock","feed","farm"]),
+        ("logistics", "shipping", ["شحن","توصيل","نقل","مستودع","تخليص","shipping","delivery","freight","warehouse","cargo","courier"]),
+        ("professional", "services", ["استشارات","محاسبة","محاماة","هندسة","تصميم","تسويق","برمجة","consulting","accounting","legal","engineering","design","marketing"]),
+        ("education", "training", ["مدرسة","جامعة","رسوم دراسية","كتاب","دورة","تدريب","school","university","tuition","course","training","book"]),
+        ("hospitality", "travel", ["فندق","طيران","رحلة","سفر","غرفة","hotel","flight","travel","room","tourism","سياحة"]),
+        ("banking", "finance", ["تحويل","قرض","تمويل","عمولة بنكية","تأمين","transfer","loan","financing","insurance","bank fee","رسوم بنكية"]),
+        ("realEstate", "property", ["عقار","أرض","شقة","فيلا","إيجار","صك","قطعة","مخطط","land","apartment","villa","rent","deed","property","وساطة عقارية"]),
+        ("government", "fees", ["سجل تجاري","رخصة","بلدية","غرفة تجارية","زكاة","جمارك","تصريح","license","municipality","zakat","customs","permit","government fee"]),
+        ("utilities", "energy", ["كهرباء","مياه","غاز","إنترنت","اتصالات","electricity","water","gas","internet","telecom","utility"]),
+        ("manufacturing", "wholesale", ["جملة","تصنيع","مصنع","مواد خام","تغليف","wholesale","manufacturing","factory","packaging","raw material"]),
+    ]
+    static func classify(_ name: String, context: String)
+        -> (category: String, subcategory: String?) {
+        let n = TextNormalizer.normalize(name)
+        for row in categories where row.words.contains(where: {
+            n.contains(TextNormalizer.normalize($0)) }) {
+            return (row.category, row.subcategory)
+        }
+        // Context hint only when the item itself is opaque.
+        let ctx = TextNormalizer.normalize(context)
+        if ctx.contains("مطعم") || ctx.contains("restaurant") {
+            return ("food", "restaurant")
+        }
+        return ("unknown", nil)
+    }
+    static func documentType(text: String, keys: Set<String>) -> String? {
+        let t = TextNormalizer.normalize(text)
+        func has(_ words: [String]) -> Bool {
+            words.contains { t.contains(TextNormalizer.normalize($0)) }
+        }
+        if has(["إشعار دائن","credit note"]) { return "creditNote" }
+        if has(["إشعار مدين","debit note"]) { return "debitNote" }
+        if has(["فاتورة ضريبية مبسطة","simplified tax invoice"]) { return "simplifiedTaxInvoice" }
+        if has(["فاتورة ضريبية","tax invoice"]) { return "taxInvoice" }
+        if has(["فاتورة أولية","pro forma","proforma"]) { return "proFormaInvoice" }
+        if has(["فاتورة تجارية","commercial invoice"]) { return "commercialInvoice" }
+        if has(["أمر شراء","purchase order"]) { return "purchaseOrder" }
+        if has(["سند قبض","إيصال دفع","payment receipt","receipt voucher"]) { return "paymentReceipt" }
+        if has(["عقد إيجار","rental contract","lease agreement"]) { return "rentalContract" }
+        if has(["صك ملكية","deed of ownership","نقل ملكية"]) { return "realEstateDocument" }
+        if has(["كشف حساب","bank statement","account statement"]) { return "bankStatement" }
+        if has(["قسط","installment schedule","جدول أقساط"]) { return "installmentStatement" }
+        if has(["فاتورة كهرباء","فاتورة مياه","utility bill","electricity bill"]) { return "utilityBill" }
+        if has(["بوليصة تأمين","insurance policy","مطالبة تأمين"]) { return "insuranceDocument" }
+        if has(["فاتورة","invoice"]) { return "salesInvoice" }
+        if has(["إيصال","receipt"]) { return "receipt" }
+        return keys.contains("total") ? "financialDocument" : nil
     }
 }

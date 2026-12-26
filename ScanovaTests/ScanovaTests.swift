@@ -1488,4 +1488,73 @@ final class ICloudBackupTests: XCTestCase {
             DocumentStore.Index.self, from: Data(json.utf8))
         XCTAssertNil(index.deletedIDs)
     }
+
+    // Restaurant receipt: header total must not shadow real total;
+    // cashier/date split; cash reference rejected; save -> expenses.
+    func testRestaurantReceiptTotalAndExpenses() {
+        let data = InvoiceExtractor.extract(from: """
+        مطاعم شواطئ عدن السياحية
+        Restaurants Beaches of Aden
+        الإجمالي: السعر العدد الصنف
+        دجاج بالزبدة | 1 | 2400 | 2400
+        خبز نان تندوري | 1 | 300 | 300
+        ربع دجاج شواية | 1 | 1900 | 1900
+        عصير ملك شيك شيكولاته | 1 | 1800 | 1800
+        ضريبة سياحة 3% المجلس المحلي: 400
+        الإجمالي: 12100
+        النقدي: 2404053700112 RGA 7
+        كاشير: وهيب احمد ص 2024-04-05 11:34
+        النادل: مطهر رشاد
+        """)
+        XCTAssertEqual(data.total, 12100)
+        XCTAssertEqual(data.summary.first { $0.key == "total" }?.value, "12100")
+        XCTAssertNil(data.summary.first { $0.key == "cash" })
+        let cashier = data.summary.first { $0.key == "cashier" }?.value ?? ""
+        XCTAssertTrue(cashier.contains("وهيب"), cashier)
+        XCTAssertFalse(cashier.contains("2024"), cashier)
+        XCTAssertTrue(data.itemRows.allSatisfy { $0.category == "food" })
+        XCTAssertNotNil(data.confidence)
+        // Save -> expenses shows it (the reported bug).
+        var doc = ScanDocument(title: "receipt", fileName: "r.pdf")
+        doc.savedInvoice = data
+        let entries = ExpensesAggregator.entries(from: [doc])
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.total, 12100)
+        // Legacy saved invoice with total only in summary also appears.
+        var legacy = InvoiceData()
+        legacy.summary = [InvoiceField(key: "total", label: "الإجمالي", value: "500")]
+        var doc2 = ScanDocument(title: "old", fileName: "o.pdf")
+        doc2.savedInvoice = legacy
+        XCTAssertEqual(ExpensesAggregator.entries(from: [doc2]).first?.total, 500)
+    }
+
+    func testDocumentTypesTaxonomyUnknownAndValidation() {
+        let credit = InvoiceExtractor.extract(from: """
+        Credit Note
+        Seller: ACME Ltd
+        Invoice Number: CN-9
+        Date: 2026-01-02
+        Quantum flux widget | 2 | 50.00 | 100.00
+        Total: 100.00
+        """)
+        XCTAssertEqual(credit.documentType, "creditNote")
+        XCTAssertEqual(credit.itemRows.first?.name, "Quantum flux widget")
+        XCTAssertEqual(credit.itemRows.first?.category, "unknown")
+        let rent = InvoiceExtractor.extract(from: """
+        عقد إيجار شقة
+        المؤجر: شركة العقار
+        الإيجار: 3000
+        الإجمالي: 3000
+        """)
+        XCTAssertEqual(rent.documentType, "rentalContract")
+        let bad = InvoiceExtractor.extract(from: """
+        Tax Invoice
+        Seller: Shop
+        Laptop | 1 | 1000.00 | 1000.00
+        Total: 5000.00
+        """)
+        XCTAssertEqual(bad.documentType, "taxInvoice")
+        XCTAssertFalse(bad.warnings?.isEmpty ?? true)
+        XCTAssertEqual(bad.itemRows.first?.category, "electronics")
+    }
 }
