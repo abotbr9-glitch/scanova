@@ -1557,4 +1557,58 @@ final class ICloudBackupTests: XCTestCase {
         XCTAssertFalse(bad.warnings?.isEmpty ?? true)
         XCTAssertEqual(bad.itemRows.first?.category, "electronics")
     }
+
+    // Screenshot layout: index-first Arabic item rows and garbled
+    // label pairing must not put wrong values in seller/phone/
+    // invoice-number/signature/date; items keep their names.
+    func testFieldTypeValidationAndIndexFirstItems() {
+        let data = InvoiceExtractor.extract(from: """
+        فاتورة
+        تاريخ الفاتورة: د ه اتورة
+        رقم الفاتورة: فوكس تركيز نص الحر
+        الجوال: التكلفة الإجمالية فاتورة إلي :
+        الإجمالي: سعر القطعة العدد اسم الصنف NO
+        التوقيع: - قبل الضريبة
+        NO | اسم الصنف | العدد | سعر القطعة | الإجمالي
+        1 | الصنف الأول | 12 | 1
+        2 | الصنف الثاني | 1 | 2
+        3 | الصنف الثالث | 5 | 35
+        8 | الصنف الثامن | 10 | 1
+        """)
+        let keys = Set(data.summary.compactMap { $0.key })
+        XCTAssertFalse(keys.contains("seller"), "\(data.summary)")
+        XCTAssertFalse(keys.contains("phone"))
+        XCTAssertFalse(keys.contains("invoiceNumber"))
+        XCTAssertFalse(keys.contains("signature"))
+        XCTAssertFalse(keys.contains("date"))
+        XCTAssertNil(data.storeName)
+        XCTAssertNil(data.phone)
+        XCTAssertNil(data.invoiceNumber)
+        XCTAssertEqual(data.itemRows.map(\.name),
+                       ["الصنف الأول", "الصنف الثاني", "الصنف الثالث", "الصنف الثامن"])
+        XCTAssertEqual(data.itemRows.map { $0.amount ?? "" },
+                       ["1", "2", "35", "1"])
+        XCTAssertTrue(data.warnings?.contains {
+            $0.contains("تحتاج مراجعة") } ?? false, "\(data.warnings ?? [])")
+        XCTAssertEqual(data.documentType, "salesInvoice")
+        XCTAssertEqual(InvoiceTaxonomy.localizedName("salesInvoice", arabic: true),
+                       "فاتورة مبيعات")
+        XCTAssertEqual(InvoiceTaxonomy.localizedName("salesInvoice", arabic: false),
+                       "Sales Invoice")
+        // Valid values of the same types still pass.
+        let ok = InvoiceExtractor.extract(from: """
+        فاتورة ضريبية
+        البائع: متجر النور
+        الجوال: 0501234567
+        رقم الفاتورة: INV-2026-1
+        تاريخ الفاتورة: 25/12/2026
+        التوقيع: سلطان الشراري
+        الإجمالي: 100.00
+        """)
+        XCTAssertEqual(ok.storeName, "متجر النور")
+        XCTAssertEqual(ok.phone, "0501234567")
+        XCTAssertEqual(ok.invoiceNumber, "INV-2026-1")
+        XCTAssertEqual(ok.summary.first { $0.key == "signature" }?.value,
+                       "سلطان الشراري")
+    }
 }
