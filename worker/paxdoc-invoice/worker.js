@@ -152,7 +152,7 @@ export default {
       return json({ error: "bad_pages" }, 400);
     }
 
-    const model = env.GEMINI_MODEL || "gemini-flash-latest";
+    const model = env.GEMINI_MODEL || "gemini-flash-lite-latest";
     const parts = [{ text: PROMPT }];
     for (const page of pages) {
       parts.push({ inlineData: { mimeType: "image/jpeg", data: page } });

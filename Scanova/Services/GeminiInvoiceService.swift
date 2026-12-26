@@ -40,13 +40,13 @@ enum GeminiInvoiceService {
     /// Returns nil on any failure (offline, quota, not configured,
     /// bad response) so the caller falls back on-device.
     static func extract(pdfData: Data) async -> InvoiceData? {
-        let images = PDFService.pageImages(from: pdfData, maxDimension: 1600)
+        let images = PDFService.pageImages(from: pdfData, maxDimension: 1280)
         let pages = images.prefix(8).compactMap {
-            $0.jpegData(compressionQuality: 0.8)?.base64EncodedString()
+            $0.jpegData(compressionQuality: 0.7)?.base64EncodedString()
         }
         guard !pages.isEmpty else { return nil }
 
-        var request = URLRequest(url: endpoint, timeoutInterval: 60)
+        var request = URLRequest(url: endpoint, timeoutInterval: 120)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("ios", forHTTPHeaderField: "X-PAXDOC-Client")
