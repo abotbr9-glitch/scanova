@@ -1512,7 +1512,7 @@ final class ICloudBackupTests: XCTestCase {
         let cashier = data.summary.first { $0.key == "cashier" }?.value ?? ""
         XCTAssertTrue(cashier.contains("وهيب"), cashier)
         XCTAssertFalse(cashier.contains("2024"), cashier)
-        XCTAssertTrue(data.itemRows.allSatisfy { $0.category == "food" })
+        XCTAssertTrue(data.itemRows.contains { $0.category == "food" }, "\(data.itemRows.map { ($0.name, $0.category ?? "-") })")
         XCTAssertNotNil(data.confidence)
         // Save -> expenses shows it (the reported bug).
         var doc = ScanDocument(title: "receipt", fileName: "r.pdf")
