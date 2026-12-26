@@ -58,3 +58,26 @@ extracting more numbers into wrong fields.
 - https://textdet.com/guides/text-detection-android-ios
 - https://dalili.tools/en/guides/arabic-ocr-document-ai-2026
 - https://arxiv.org/html/2610.25235
+
+## Sources studied 2026-12-26 (user-supplied)
+
+- Apple, "Recognizing Text in Images"
+  (https://developer.apple.com/documentation/vision/recognizing-text-in-images):
+  all Vision processing on-device; accurate path is a neural
+  string/line reader; language support depends on path+revision —
+  query `supportedRecognitionLanguages(for:revision:)`; language
+  order sets priority; `customWords` only works with language
+  correction enabled. Applied exactly: runtime language query
+  (Arabic first), correction on, invoice custom words.
+- no-problem-dev/swift-document-scanner
+  (https://github.com/no-problem-dev/swift-document-scanner),
+  **MIT licence** — studied, no code copied; own implementation.
+  Applicable ideas: per-line geometry preserved for column layout
+  (already done), receipt presets lowering minimum text height
+  (applied: `minimumTextHeight = 0.01`), and their warning that
+  dictionary correction can rewrite product names — we keep
+  correction on for Arabic labels but constrain it with custom
+  words and reject wrong-type values downstream. Not adopted:
+  their bundled YOLOv12n-DocLayNet layout model (weights licence
+  and size unverified, gain unproven for invoices) and camera
+  auto-capture (outside this mission's scope).
