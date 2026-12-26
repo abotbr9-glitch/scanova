@@ -23,6 +23,37 @@ enum TextNormalizer {
 enum OCRService {
     struct Result { var text: String; var confidence: Float }
 
+
+    /// Single OCR configuration for every path. Languages are queried
+    /// from Vision at runtime — Arabic is requested only in a variant
+    /// this OS actually supports (never assumed from writing "ar").
+    /// Invoice vocabulary as custom words biases label recognition.
+    /// All processing is on-device; nothing is sent anywhere.
+    static func configure(_ request: VNRecognizeTextRequest) {
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.minimumTextHeightFraction = 0.01
+        let supported = (try? VNRecognizeTextRequest
+            .supportedRecognitionLanguages(
+                for: .accurate,
+                revision: VNRecognizeTextRequest.currentRevision)) ?? []
+        var langs: [String] = []
+        if let ar = supported.first(where: { $0.hasPrefix("ar") }) {
+            langs.append(ar)
+        }
+        if let en = supported.first(where: { $0.hasPrefix("en") }) {
+            langs.append(en)
+        }
+        if !langs.isEmpty { request.recognitionLanguages = langs }
+        request.customWords = [
+            "فاتورة ضريبية", "الرقم الضريبي", "السجل التجاري", "الإجمالي",
+            "ضريبة القيمة المضافة", "المبلغ المستحق", "الصنف", "الكمية",
+            "سعر الوحدة", "الخصم", "الكاشير", "رقم الفاتورة", "الآيبان",
+            "Tax Invoice", "VAT", "Subtotal", "Grand Total", "IBAN",
+            "Invoice No", "Unit Price", "Quantity", "Discount",
+        ]
+    }
+
     static func recognize(image: UIImage) async -> Result {
         guard let cg = image.cgImage else { return Result(text: "", confidence: 0) }
         return await withCheckedContinuation { cont in
@@ -40,15 +71,7 @@ enum OCRService {
                 let avg = sorted.isEmpty ? 0 : conf / Float(sorted.count)
                 cont.resume(returning: Result(text: lines.joined(separator: "\n"), confidence: avg))
             }
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            // Arabic + English when supported by the OS; fall back gracefully.
-            let supported = (try? VNRecognizeTextRequest.supportedRecognitionLanguages(
-                for: .accurate, revision: VNRecognizeTextRequest.currentRevision)) ?? []
-            var langs: [String] = []
-            if supported.contains(where: { $0.hasPrefix("ar") }) { langs.append("ar-SA") }
-            langs.append("en-US")
-            request.recognitionLanguages = langs
+            configure(request)
             let handler = VNImageRequestHandler(cgImage: cg, orientation: cgOrientation(image), options: [:])
             DispatchQueue.global(qos: .userInitiated).async {
                 try? handler.perform([request])
@@ -80,14 +103,7 @@ enum OCRService {
                 }
                 cont.resume(returning: lines)
             }
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            let supported = (try? VNRecognizeTextRequest.supportedRecognitionLanguages(
-                for: .accurate, revision: VNRecognizeTextRequest.currentRevision)) ?? []
-            var langs: [String] = []
-            if supported.contains(where: { $0.hasPrefix("ar") }) { langs.append("ar-SA") }
-            langs.append("en-US")
-            request.recognitionLanguages = langs
+            configure(request)
             let handler = VNImageRequestHandler(cgImage: cg, orientation: cgOrientation(image), options: [:])
             DispatchQueue.global(qos: .userInitiated).async {
                 try? handler.perform([request])
