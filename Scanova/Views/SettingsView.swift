@@ -178,6 +178,26 @@ struct ICloudBackupCard: View {
         .padding(.vertical, 6)
     }
 
+    /// Plain words only: how many files remain and why. No file names.
+    private func pendingText(_ detail: String) -> String {
+        let parts = detail.split(separator: "|")
+        let count = parts.first.map(String.init) ?? ""
+        switch parts.last.map(String.init) ?? "" {
+        case "uploading":
+            return l.s("باقي \(count) ملف يُرفع الآن إلى iCloud. انتظر واتصل بـ Wi-Fi، وإذا كانت مساحة iCloud شبه ممتلئة فقد يتوقف الرفع حتى تحرّر مساحة.",
+                       "\(count) files are still uploading to iCloud. Wait on Wi-Fi; if your iCloud storage is nearly full the upload can stall until you free space.")
+        case "error":
+            return l.s("تعذّر رفع \(count) ملف — غالباً مساحة iCloud ممتلئة أو الاتصال ضعيف. حرّر مساحة أو اتصل بـ Wi-Fi ثم اضغط «انسخ الآن».",
+                       "\(count) files could not upload — usually full iCloud storage or a weak connection. Free space or join Wi-Fi, then tap Back up now.")
+        case "missing":
+            return l.s("لم تبدأ النسخة بعد. اتصل بالإنترنت واضغط «انسخ الآن».",
+                       "The backup has not started yet. Connect to the internet and tap Back up now.")
+        default:
+            return l.s("باقي \(count) ملف لم يكتمل رفعه، وستتم إعادة المحاولة تلقائياً. لا تحذف التطبيق الآن.",
+                       "\(count) files have not finished uploading; retrying automatically. Do not delete the app now.")
+        }
+    }
+
     @ViewBuilder private var statusLine: some View {
         switch store.icloudStatus {
         case .off:
@@ -195,7 +215,8 @@ struct ICloudBackupCard: View {
                   systemImage: "exclamationmark.icloud.fill")
                 .font(.caption.bold()).foregroundStyle(Theme.warning)
             if !detail.isEmpty {
-                Text(detail).font(.caption2).foregroundStyle(.secondary)
+                Text(pendingText(detail)).font(.caption)
+                    .foregroundStyle(.secondary)
             }
         case .synced(let date):
             Label(l.s("اكتمل النسخ إلى iCloud: ", "Backup to iCloud complete: ")
