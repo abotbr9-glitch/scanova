@@ -476,7 +476,7 @@ final class InvoiceExtractorTests: XCTestCase {
         // No orphan label or value lines left in the page section.
         XCTAssertFalse(data.sections[0].lines.contains("Invoice No:"))
         XCTAssertFalse(data.sections[0].lines.contains("INV-2026-7777"))
-        XCTAssertEqual(data.itemRows.count, 3)
+        XCTAssertEqual(data.itemRows.count, 3, "items: \(data.itemRows)")
         XCTAssertEqual(data.itemRows.first?.name, "Laptop Pro 14")
         XCTAssertEqual(data.itemRows.first?.quantity, "2")
         XCTAssertEqual(data.itemRows.first?.unitPrice, "3000.00")
@@ -686,7 +686,8 @@ final class InvoiceExtractorTests: XCTestCase {
                        3305.00, accuracy: 0.001)
         XCTAssertFalse(data.summary.contains { $0.value.contains("وهمية") })
         XCTAssertTrue(data.itemRows.contains {
-            $0.name.contains("كمبيوتر") && $0.amount == "3450.00" })
+            $0.name.contains("كمبيوتر") && $0.amount == "3450.00" },
+            "items: \(data.itemRows)")
         XCTAssertTrue(data.itemRows.contains {
             $0.name.contains("فأرة") && $0.quantity == "2"
                 && $0.unitPrice == "100.00" && $0.amount == "230.00" })
