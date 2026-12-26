@@ -2097,7 +2097,7 @@ enum InvoiceExtractor {
                 label: "documentType", value: dt), at: 0)
         }
         // Arithmetic validation — flag, never silently fix.
-        var warnings: [String]?
+        var warnings: [String] = []
         let itemSum = data.itemRows.compactMap { $0.amount.flatMap(amountValue) }
             .reduce(0, +)
         if let total = data.total, itemSum > 0 {
