@@ -16,6 +16,7 @@ final class DocumentStore: ObservableObject {
     private var deletedIDs: [UUID] = []
     private var syncInFlight = false
     private var syncPending = false
+    private var uploadWatchGeneration = 0
 
     let root: URL
     private var indexURL: URL { root.appendingPathComponent("index.json") }
@@ -105,23 +106,8 @@ final class DocumentStore: ObservableObject {
                 // upload finished: writing into the container is local
                 // first, and deleting the app before the upload ends
                 // can still lose the copy.
-                self.icloudStatus = .pendingUpload
-                Task { [weak self] in
-                    let uploaded = await Task.detached { () -> Bool in
-                        guard let cloudRoot = ICloudBackup.cloudRoot()
-                        else { return false }
-                        for _ in 0..<150 {   // up to ~5 minutes
-                            if ICloudBackup.allUploaded(cloudRoot: cloudRoot) {
-                                return true
-                            }
-                            try? await Task.sleep(nanoseconds: 2_000_000_000)
-                        }
-                        return ICloudBackup.allUploaded(cloudRoot: cloudRoot)
-                    }.value
-                    guard let self, self.icloudEnabled,
-                          self.icloudStatus == .pendingUpload else { return }
-                    self.icloudStatus = uploaded ? .synced(Date()) : .pendingUpload
-                }
+                self.icloudStatus = .pendingUpload("")
+                self.watchUploadCompletion()
             case .failure(let error):
                 let reason = (error as NSError).localizedDescription
                 self.icloudStatus = (reason == "signed-out" || reason == "container-missing")
@@ -130,6 +116,48 @@ final class DocumentStore: ObservableObject {
             if self.syncPending {
                 self.syncPending = false
                 self.syncICloudNow()
+            }
+        }
+    }
+
+
+    /// Watch until iCloud confirms every backup file uploaded, however
+    /// long that takes (the old watch gave up after ~5 minutes and the
+    /// orange warning then stayed forever, even after the upload had
+    /// finished). Stranded files (past error / conflict) are retried
+    /// once. A newer sync supersedes this watch via the generation.
+    private func watchUploadCompletion() {
+        uploadWatchGeneration += 1
+        let generation = uploadWatchGeneration
+        Task { [weak self] in
+            var retried = false
+            var delay: UInt64 = 2_000_000_000
+            while true {
+                let pending = await Task.detached { () -> [ICloudBackup.PendingUpload] in
+                    guard let cloudRoot = ICloudBackup.cloudRoot()
+                    else { return [ICloudBackup.PendingUpload(
+                        name: "index.json", reason: "missing")] }
+                    return ICloudBackup.pendingUploads(cloudRoot: cloudRoot)
+                }.value
+                guard let self, self.icloudEnabled,
+                      self.uploadWatchGeneration == generation,
+                      case .pendingUpload = self.icloudStatus else { return }
+                if pending.isEmpty {
+                    self.icloudStatus = .synced(Date())
+                    return
+                }
+                self.icloudStatus = .pendingUpload(
+                    ICloudBackup.pendingDescription(pending))
+                if !retried && pending.contains(where: { $0.reason != "uploading" }) {
+                    retried = true
+                    await Task.detached {
+                        if let cloudRoot = ICloudBackup.cloudRoot() {
+                            ICloudBackup.retryStrandedUploads(cloudRoot: cloudRoot)
+                        }
+                    }.value
+                }
+                try? await Task.sleep(nanoseconds: delay)
+                delay = min(delay * 2, 15_000_000_000)
             }
         }
     }
