@@ -1204,6 +1204,38 @@ final class ICloudBackupTests: XCTestCase {
         XCTAssertFalse(ICloudBackup.allUploaded(cloudRoot: dir))
     }
 
+    func testSyncIsIdempotentSoUploadCanFinish() throws {
+        // Regression: every sync used to recopy identical files and
+        // rewrite index.json, restarting the upload forever, so the
+        // status stayed yellow although the files were in iCloud.
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let local = base.appendingPathComponent("local")
+        let cloud = base.appendingPathComponent("cloud")
+        try fm.createDirectory(at: local, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let d = doc(UUID(), "invoice", modified: Date())
+        try Data("pdf-bytes".utf8).write(to: local.appendingPathComponent(d.fileName))
+        let index = DocumentStore.Index(documents: [d])
+        try JSONEncoder().encode(index)
+            .write(to: local.appendingPathComponent("index.json"))
+
+        _ = try ICloudBackup.performSync(localRoot: local, cloudRoot: cloud)
+        // Age every cloud file; a second sync must not touch any.
+        let old = Date(timeIntervalSince1970: 1_000_000)
+        for name in try fm.contentsOfDirectory(atPath: cloud.path) {
+            try fm.setAttributes([.modificationDate: old],
+                                 ofItemAtPath: cloud.appendingPathComponent(name).path)
+        }
+        _ = try ICloudBackup.performSync(localRoot: local, cloudRoot: cloud)
+        for name in try fm.contentsOfDirectory(atPath: cloud.path) {
+            let attrs = try fm.attributesOfItem(
+                atPath: cloud.appendingPathComponent(name).path)
+            XCTAssertEqual(attrs[.modificationDate] as? Date, old,
+                           "second sync rewrote \(name), restarting upload")
+        }
+    }
+
     func testOldIndexWithoutDeletedIDsDecodes() throws {
         let json = #"{"documents":[],"folders":[],"signatures":[],"reminders":[]}"#
         let index = try JSONDecoder().decode(
