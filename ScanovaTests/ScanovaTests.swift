@@ -1302,6 +1302,46 @@ final class ICloudBackupTests: XCTestCase {
         XCTAssertTrue(names.contains("index.json"))
     }
 
+    func testDeleteAllThenOneSmallFileLeavesOnlyIndexAndThatFile() throws {
+        // Exact user scenario: library backed up, delete ALL files,
+        // add ONE small file. The container must end with exactly
+        // index.json + that file — nothing orphaned counting as
+        // pending, and green only when iCloud confirms upload.
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let local = base.appendingPathComponent("local")
+        let cloud = base.appendingPathComponent("cloud")
+        try fm.createDirectory(at: local, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let old = (0..<5).map { doc(UUID(), "old\($0)", modified: Date()) }
+        for d in old {
+            try Data("x".utf8).write(to: local.appendingPathComponent(d.fileName))
+        }
+        try JSONEncoder().encode(DocumentStore.Index(documents: old))
+            .write(to: local.appendingPathComponent("index.json"))
+        _ = try ICloudBackup.performSync(localRoot: local, cloudRoot: cloud)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: cloud.path).count, 6)
+
+        // Delete all permanently (tombstones), add one small file.
+        for d in old { try fm.removeItem(at: local.appendingPathComponent(d.fileName)) }
+        let small = doc(UUID(), "small", modified: Date())
+        try Data("s".utf8).write(to: local.appendingPathComponent(small.fileName))
+        try JSONEncoder().encode(DocumentStore.Index(
+            documents: [small], deletedIDs: old.map(\.id)))
+            .write(to: local.appendingPathComponent("index.json"))
+        let merged = try ICloudBackup.performSync(localRoot: local, cloudRoot: cloud)
+        XCTAssertEqual(merged.documents.map(\.id), [small.id])
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: cloud.path)),
+                       ["index.json", small.fileName])
+        // Status transitions: pending count shrinks to zero only when
+        // nothing is pending; summary never invents completion.
+        XCTAssertEqual(ICloudBackup.pendingSummary([
+            .init(name: "index.json", reason: "uploading"),
+            .init(name: small.fileName, reason: "uploading")]), "2|uploading")
+        XCTAssertEqual(ICloudBackup.pendingSummary([
+            .init(name: "index.json", reason: "uploading")]), "1|uploading")
+    }
+
     func testStuckUploadKickThreshold() {
         XCTAssertFalse(ICloudBackup.shouldKickStuckUploads(unchangedFor: 59))
         XCTAssertTrue(ICloudBackup.shouldKickStuckUploads(unchangedFor: 60))
