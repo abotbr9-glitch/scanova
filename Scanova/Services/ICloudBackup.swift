@@ -142,11 +142,7 @@ enum ICloudBackup {
             }
             if name.hasPrefix(".") { continue }  // temp files, .DS_Store
             var url = cloudRoot.appendingPathComponent(name)
-            url.removeCachedResourceValue(forKeys: [
-                .isDirectoryKey, .isUbiquitousItemKey,
-                .ubiquitousItemIsUploadedKey, .ubiquitousItemIsUploadingKey,
-                .ubiquitousItemUploadingErrorKey,
-                .ubiquitousItemHasUnresolvedConflictsKey])
+            url.removeAllCachedResourceValues()
             guard let values = try? url.resourceValues(forKeys: [
                 .isDirectoryKey, .isUbiquitousItemKey,
                 .ubiquitousItemIsUploadedKey,
