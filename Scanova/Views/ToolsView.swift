@@ -651,7 +651,19 @@ struct InvoiceView: View {
                     Section(l.s("بيانات الفاتورة — راجعها قبل الاعتماد",
                                 "Invoice data — review before relying")) {
                         ForEach(data.summary) { field in
-                            row(fieldLabel(field), field.value)
+                            row(fieldLabel(field), fieldValue(field))
+                        }
+                    }
+                }
+                if let warnings = data.warnings, !warnings.isEmpty {
+                    Section(l.s("تحتاج مراجعة", "Needs Review")) {
+                        if let c = data.confidence {
+                            row(l.s("ثقة الاستخراج", "Extraction confidence"),
+                                "\(Int((c * 100).rounded()))٪")
+                        }
+                        ForEach(warnings, id: \.self) { w in
+                            Label(w, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange).font(.subheadline)
                         }
                     }
                 }
@@ -671,7 +683,7 @@ struct InvoiceView: View {
                 ForEach(data.sections) { section in
                     Section(pageTitle(section)) {
                         ForEach(section.fields) { field in
-                            row(fieldLabel(field), field.value)
+                            row(fieldLabel(field), fieldValue(field))
                         }
                         ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
                             Text(line).font(.subheadline)
@@ -767,7 +779,7 @@ struct InvoiceView: View {
     private func invoiceShareText(_ data: InvoiceData) -> String {
         var lines = [l.s("بيانات فاتورة", "Invoice Details"), ""]
         for field in data.summary {
-            lines.append("\(fieldLabel(field)): \(field.value)")
+            lines.append("\(fieldLabel(field)): \(fieldValue(field))")
         }
         if !data.itemRows.isEmpty {
             lines += ["", l.s("البنود:", "Items:")]
@@ -793,6 +805,14 @@ struct InvoiceView: View {
         if let p = item.unitPrice { parts.append(l.s("سعر الوحدة: \(p)", "Unit price: \(p)")) }
         if let a = item.amount { parts.append(l.s("المبلغ: \(a)", "Amount: \(a)")) }
         return parts.isEmpty ? item.raw : parts.joined(separator: " • ")
+    }
+    /// Display value: document-type keys localise, never raw
+    /// ("salesInvoice" in an Arabic UI was a reported defect).
+    private func fieldValue(_ field: InvoiceField) -> String {
+        if field.key == "documentType" {
+            return InvoiceTaxonomy.localizedName(field.value, arabic: l.ar)
+        }
+        return field.value
     }
     /// Canonical Arabic/English name for recognised fields; the file's
     /// own label for everything else.
