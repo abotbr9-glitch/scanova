@@ -143,31 +143,6 @@ struct ICloudBackupCard: View {
                 }
                 .buttonStyle(.borderless)
             }
-            if store.icloudEnabled {
-                // Always visible: tapping gives immediate feedback
-                // (spinner + "Backing up…" + disabled) instead of the
-                // button vanishing/flashing and looking dead.
-                Button {
-                    store.syncICloudNow(manual: true)
-                } label: {
-                    HStack(spacing: 8) {
-                        if store.icloudStatus == .syncing {
-                            ProgressView()
-                            Text(l.s("جارٍ النسخ إلى iCloud…",
-                                     "Backing up to iCloud…"))
-                        } else {
-                            Image(systemName: "icloud.and.arrow.up.fill")
-                            Text(l.s("انسخ الآن وتحقق من الاكتمال",
-                                     "Back up now and verify completion"))
-                        }
-                    }
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(store.icloudStatus == .syncing)
-            }
             if store.hasCloudBackup {
                 Button(role: .destructive) { confirmDelete = true } label: {
                     Label(l.s("حذف نسخة iCloud", "Delete the iCloud copy"),
@@ -190,66 +165,12 @@ struct ICloudBackupCard: View {
         .padding(.vertical, 6)
     }
 
-    /// Plain words only: how many files remain and why. No file names.
-    private func pendingText(_ detail: String) -> String {
-        let parts = detail.split(separator: "|")
-        let count = parts.first.map(String.init) ?? ""
-        switch parts.last.map(String.init) ?? "" {
-        case "uploading":
-            return l.s("باقي \(count) ملف يُرفع الآن إلى iCloud. انتظر واتصل بـ Wi-Fi، وإذا كانت مساحة iCloud شبه ممتلئة فقد يتوقف الرفع حتى تحرّر مساحة.",
-                       "\(count) files are still uploading to iCloud. Wait on Wi-Fi; if your iCloud storage is nearly full the upload can stall until you free space.")
-        case "error":
-            return l.s("تعذّر رفع \(count) ملف — غالباً مساحة iCloud ممتلئة أو الاتصال ضعيف. حرّر مساحة أو اتصل بـ Wi-Fi ثم اضغط «انسخ الآن».",
-                       "\(count) files could not upload — usually full iCloud storage or a weak connection. Free space or join Wi-Fi, then tap Back up now.")
-        case "missing":
-            return l.s("لم تبدأ النسخة بعد. اتصل بالإنترنت واضغط «انسخ الآن».",
-                       "The backup has not started yet. Connect to the internet and tap Back up now.")
-        default:
-            return l.s("باقي \(count) ملف لم يكتمل رفعه، وستتم إعادة المحاولة تلقائياً. لا تحذف التطبيق الآن.",
-                       "\(count) files have not finished uploading; retrying automatically. Do not delete the app now.")
-        }
-    }
-
     @ViewBuilder private var statusLine: some View {
-        switch store.icloudStatus {
-        case .off:
-            EmptyView()
-        case .syncing:
-            HStack(spacing: 8) {
-                ProgressView()
-                Text(l.s("جارٍ النسخ إلى iCloud… لا تحذف التطبيق حتى يظهر «اكتمل النسخ».",
-                         "Backing up to iCloud… do not delete the app until it says the backup is complete."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        case .pendingUpload(let detail):
-            Label(l.s("الرفع إلى iCloud لم يكتمل بعد — لا تحذف التطبيق الآن. اتصل بالإنترنت وانتظر حتى يظهر «اكتمل النسخ».",
-                      "Upload to iCloud has not finished yet — do not delete the app now. Connect to the internet and wait until it says the backup is complete."),
-                  systemImage: "exclamationmark.icloud.fill")
-                .font(.caption.bold()).foregroundStyle(Theme.warning)
-            if !detail.isEmpty {
-                Text(pendingText(detail)).font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        case .synced(let date):
+        if case .synced(let date) = store.icloudStatus {
             Label(l.s("اكتمل النسخ إلى iCloud ✓ ", "Backup to iCloud complete ✓ ")
                   + date.formatted(date: .abbreviated, time: .shortened),
                   systemImage: "checkmark.icloud.fill")
                 .font(.subheadline.bold()).foregroundStyle(.green)
-        case .unavailable(let reason):
-            Label((reason == "signed-out"
-                   ? l.s("iCloud غير متاح: سجّل دخولك بحساب Apple وفعّل iCloud Drive من إعدادات iPhone، ثم أعد المحاولة.",
-                         "iCloud unavailable: sign in with your Apple Account and enable iCloud Drive in iPhone Settings, then try again.")
-                   : l.s("حاوية iCloud الخاصة بالتطبيق غير جاهزة بعد. أعد المحاولة بعد دقيقة، وإذا استمرت أخبرنا.",
-                         "The app's iCloud container is not ready yet. Try again in a minute; if it persists, tell us."))
-                  + " [\(reason)]",
-                  systemImage: "icloud.slash.fill")
-                .font(.caption).foregroundStyle(Theme.danger)
-        case .failed(let reason):
-            Label(l.s("فشل النسخ هذه المرة. ملفاتك على الجهاز لم تُمس، وسنعيد المحاولة تلقائياً.",
-                      "Backup failed this time. Files on this device are untouched and we will retry automatically.")
-                  + " [\(reason)]",
-                  systemImage: "exclamationmark.icloud.fill")
-                .font(.caption).foregroundStyle(Theme.danger)
         }
     }
 }
