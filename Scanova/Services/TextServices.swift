@@ -1977,6 +1977,16 @@ enum InvoiceExtractor {
                             following.append(page.lines[m]); m += 1
                         }
                         let values = plains + following
+                        // If the values after the labels alone pair
+                        // at least as well, the plain run was a
+                        // heading/item line, not values: do not zip
+                        // it in shifted by one field.
+                        if m < page.lines.count,
+                           pairingScore(labels, following + [page.lines[m]])
+                               >= pairingScore(labels, values) {
+                            section.lines += plains
+                            i = j; continue
+                        }
                         if values.count == labels.count,
                            !plains.contains(where: {
                                $0.contains("تفاصيل") || $0.contains("جدول")
