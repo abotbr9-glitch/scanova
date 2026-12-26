@@ -1710,4 +1710,84 @@ final class ICloudBackupTests: XCTestCase {
         XCTAssertEqual(entry?.remaining, 196.75)
         XCTAssertEqual(entry?.total, 396.75)
     }
+    // Complex Arabic invoice (paxdoc-complex-invoices.pdf page 1):
+    // summary must not shift one field; seller from title, customer
+    // actual, items intact, total/paid/remaining exact.
+    func testComplexArabicInvoiceNotShifted() {
+        let explicit = InvoiceExtractor.extract(from: """
+        فاتورة ضريبية معقدة - شركة الأفق للتقنية والأجهزة
+        رقم الفاتورة: INV-2026-90177
+        التاريخ: 26/12/2026 16:40
+        العميل: شركة رواد الأعمال
+        الرقم الضريبي للبائع: 310555444300003
+        السجل التجاري: 1010555444
+        الآيبان: SA0380000000608010167519
+        الأصناف:
+        لابتوب أعمال 14 بوصة | 3 | 4200 | 12600
+        شاشة 27 بوصة | 3 | 1100 | 3300
+        ضمان ممتد سنتين | 3 | 600 | 1800
+        المجموع قبل الخصم: 23545.00
+        خصم الشركات 10%: 2354.50
+        المبلغ الخاضع للضريبة: 21190.50
+        ضريبة القيمة المضافة 15%: 3178.58
+        أجور التوصيل: 250.00
+        الإجمالي المستحق: 24619.08
+        المدفوع: 15000.00
+        المتبقي: 9619.08
+        تاريخ الاستحقاق: 15/01/2027
+        """)
+        XCTAssertEqual(explicit.storeName, "شركة الأفق للتقنية والأجهزة")
+        XCTAssertEqual(explicit.summary.first { $0.key == "client" }?.value,
+                       "شركة رواد الأعمال")
+        XCTAssertEqual(explicit.total ?? -1, 24619.08, accuracy: 0.001)
+        let byKey = Dictionary(uniqueKeysWithValues: explicit.summary.compactMap {
+            f in f.key.map { ($0, f.value) } })
+        XCTAssertEqual(InvoiceExtractor.amountValue(byKey["paid"] ?? "") ?? -1,
+                       15000.00, accuracy: 0.001)
+        XCTAssertEqual(InvoiceExtractor.amountValue(byKey["remaining"] ?? "") ?? -1,
+                       9619.08, accuracy: 0.001)
+        XCTAssertEqual(InvoiceExtractor.amountValue(byKey["subtotal"] ?? "") ?? -1,
+                       23545.00, accuracy: 0.001)
+        XCTAssertTrue(explicit.itemRows.contains {
+            $0.name.contains("لابتوب") && $0.quantity == "3"
+                && $0.amount == "12600" }, "items: \(explicit.itemRows)")
+        XCTAssertFalse(explicit.itemRows.contains { $0.name == "بوصة" })
+
+        // Column order: label block, then values after the labels,
+        // with the last item amount sitting before the block — the
+        // zip must not shift every value one field up.
+        let shifted = InvoiceExtractor.extract(from: """
+        فاتورة ضريبية معقدة - شركة الأفق للتقنية والأجهزة
+        العميل: شركة رواد الأعمال
+        الأصناف:
+        ضمان ممتد سنتين | 3 | 600 | 1800
+        المجموع قبل الخصم:
+        خصم الشركات 10%:
+        المبلغ الخاضع للضريبة:
+        ضريبة القيمة المضافة 15%:
+        أجور التوصيل:
+        الإجمالي المستحق:
+        المدفوع:
+        المتبقي:
+        تاريخ الاستحقاق:
+        23545.00
+        2354.50
+        21190.50
+        3178.58
+        250.00
+        24619.08
+        15000.00
+        9619.08
+        15/01/2027
+        """)
+        XCTAssertEqual(shifted.total ?? -1, 24619.08, accuracy: 0.001,
+                       "summary: \(shifted.summary)")
+        let shiftedByKey = Dictionary(uniqueKeysWithValues:
+            shifted.summary.compactMap { f in f.key.map { ($0, f.value) } })
+        XCTAssertEqual(InvoiceExtractor.amountValue(shiftedByKey["paid"] ?? "") ?? -1,
+                       15000.00, accuracy: 0.001)
+        XCTAssertEqual(InvoiceExtractor.amountValue(shiftedByKey["remaining"] ?? "") ?? -1,
+                       9619.08, accuracy: 0.001)
+        XCTAssertEqual(shifted.storeName, "شركة الأفق للتقنية والأجهزة")
+    }
 }

@@ -1221,7 +1221,7 @@ enum InvoiceExtractor {
         ("installment", ["installment", "instalment", "القسط", "رقم القسط"]),
         ("shipping", ["shipping", "shipping fee", "shipping cost", "freight",
                       "الشحن", "رسوم الشحن", "تكلفة الشحن", "أجور الشحن"]),
-        ("deliveryFee", ["delivery fee", "delivery charge", "رسوم التوصيل", "أجرة التوصيل"]),
+        ("deliveryFee", ["delivery fee", "delivery charge", "رسوم التوصيل", "أجرة التوصيل", "أجور التوصيل"]),
         ("serviceCharge", ["service charge", "service fee", "رسوم الخدمة", "أجور الخدمة"]),
         ("tip", ["tip", "gratuity", "الإكرامية", "البقشيش"]),
         ("rounding", ["rounding", "round off", "التقريب", "فرق التقريب"]),
@@ -1675,14 +1675,17 @@ enum InvoiceExtractor {
             ("tax", ["إجمالي ضريبة القيمة المضافة", "ضريبة القيمة المضافة",
                      "total vat", "vat amount", "total tax", "tax amount"]),
             ("taxableAmount", ["المبلغ الخاضع للضريبة", "taxable amount"]),
-            ("discount", ["إجمالي الخصومات", "إجمالي الخصم", "total discount"]),
+            ("discount", ["إجمالي الخصومات", "إجمالي الخصم", "خصم الشركات",
+                          "total discount"]),
             ("subtotal", ["إجمالي المبلغ قبل الخصم والضريبة",
-                          "المبلغ قبل الضريبة", "subtotal", "sub total"]),
-            ("paid", ["المبلغ المدفوع", "إجمالي المدفوع", "amount paid", "total paid"]),
-            ("remaining", ["المبلغ المتبقي", "الرصيد المتبقي",
+                          "المجموع قبل الخصم", "المبلغ قبل الضريبة",
+                          "subtotal", "sub total"]),
+            ("paid", ["المبلغ المدفوع", "إجمالي المدفوع", "المدفوع",
+                      "amount paid", "total paid"]),
+            ("remaining", ["المبلغ المتبقي", "الرصيد المتبقي", "المتبقي",
                            "balance due", "remaining balance"]),
             ("shipping", ["رسوم الشحن", "shipping fee", "shipping cost"]),
-            ("deliveryFee", ["رسوم التوصيل", "delivery fee"]),
+            ("deliveryFee", ["رسوم التوصيل", "أجور التوصيل", "delivery fee"]),
         ]
         for line in text.components(separatedBy: .newlines) {
             let low = line.lowercased()
@@ -1713,7 +1716,11 @@ enum InvoiceExtractor {
         var i = 0
         while i < lines.count {
             let line = lines[i]
-            let isName = line.range(of: #"[A-Za-z\u0600-\u06FF]{3,}"#,
+            let unitOnly: Set<String> = ["بوصة", "بوصه", "inch", "inches",
+                "سم", "مم", "cm", "mm", "كجم", "kg", "غرام", "لتر", "متر"]
+            let isName = !unitOnly.contains(
+                    line.trimmingCharacters(in: .whitespaces).lowercased())
+                && line.range(of: #"[A-Za-z\u0600-\u06FF]{3,}"#,
                                     options: .regularExpression) != nil
                 && canonicalKey(forLabel: line) == nil
                 && !isTableHeader(line) && !isInvoiceTitle(line)
@@ -1842,7 +1849,11 @@ enum InvoiceExtractor {
                 && v.count <= 40 && v.split(separator: " ").count <= 2
         case "seller", "client", "name", "cashier", "salesperson",
              "doctor", "beneficiary", "preparedBy", "approvedBy", "branch":
-            return letters >= 2 && !isItemRow && !headerish && v.count <= 80
+            let heading = ["الاصناف", "البنود", "فاتوره ضريبيه", "tax invoice",
+                           "invoice items", "items:"]
+                .contains { n == $0 || n.hasPrefix($0 + " ") || n.hasPrefix($0 + ":") }
+            return letters >= 2 && !isItemRow && !headerish && !heading
+                && v.count <= 80
                 && !v.contains("تنويه") && !v.contains("وهمية")
                 && !v.contains("استرجاع")
                 && canonicalKey(forLabel: v) == nil
@@ -1869,6 +1880,41 @@ enum InvoiceExtractor {
                 "sellerAddress", "clientAddress", "shippingAddress",
                 "returnPolicy", "amountInWords"].contains(key)
         }
+    }
+
+    /// Score a candidate label/value zip: type validity plus money
+    /// arithmetic (subtotal-discount=taxable, taxable+tax+fees=total,
+    /// paid+remaining=total). A zip shifted by one line (heading or
+    /// last item amount counted as a value) fails the arithmetic.
+    private static func pairingScore(
+        _ labels: [(key: String, label: String)], _ values: [String]) -> Int {
+        guard labels.count == values.count else { return -1000 }
+        var score = 0
+        var money: [String: Double] = [:]
+        for (lab, value) in zip(labels, values) {
+            if isValidField(key: lab.key, value: value) { score += 2 }
+            else { score -= 3 }
+            if let amt = amountValue(value) { money[lab.key] = amt }
+        }
+        func near(_ a: Double?, _ b: Double?) -> Bool {
+            guard let a, let b else { return false }
+            return abs(a - b) <= max(0.02, abs(b) * 0.001)
+        }
+        if let sub = money["subtotal"], let disc = money["discount"],
+           let tax = money["taxableAmount"] {
+            score += near(sub - disc, tax) ? 6 : -6
+        }
+        if let taxable = money["taxableAmount"], let tax = money["tax"],
+           let total = money["total"] {
+            let fees = (money["deliveryFee"] ?? 0) + (money["shipping"] ?? 0)
+                + (money["serviceCharge"] ?? 0)
+            score += near(taxable + tax + fees, total) ? 6 : -6
+        }
+        if let paid = money["paid"], let rem = money["remaining"],
+           let total = money["total"] {
+            score += near(paid + rem, total) ? 6 : -6
+        }
+        return score
     }
 
     static func extract(from text: String) -> InvoiceData {
@@ -1983,6 +2029,26 @@ enum InvoiceExtractor {
                                 $0.contains("تنويه") || $0.contains("وهمية")
                                     || $0.contains("تفاصيل") || $0.contains("جدول")
                                     || $0.lowercased().contains("disclaimer")
+                            }
+                            // Values sit AFTER their labels in RTL text
+                            // order: if taking the following run plus
+                            // the next plain line scores at least as
+                            // well as borrowing the line before the
+                            // block, the borrowed line was a heading /
+                            // last item amount and the zip was shifted.
+                            if following.count == labels.count - 1,
+                               m < page.lines.count {
+                                let after = following + [page.lines[m]]
+                                let borrowed = before + following
+                                if pairingScore(labels, after)
+                                    >= pairingScore(labels, borrowed) {
+                                    for (idx, lab) in labels.enumerated() {
+                                        section.fields.append(InvoiceField(
+                                            key: lab.key, label: lab.label,
+                                            value: after[idx]))
+                                    }
+                                    i = m + 1; continue
+                                }
                             }
                             if bad, following.count == labels.count - 1 {
                                 // Heading sat before the block; the real
@@ -2141,6 +2207,15 @@ enum InvoiceExtractor {
             ($0.fields.map { "\($0.label): \($0.value)" } + $0.lines)
                 .joined(separator: "\n")
         }.joined(separator: "\n")
+        // Explicit "label: amount" on one original line is ground
+        // truth; a column zip shifted by one line must not keep its
+        // wrong money values just because the slot is filled.
+        let scopedNumbers = Set(scoped.map { $0.pageNumber })
+        let rawScopedText = pages
+            .filter { scopedNumbers.contains($0.number) }
+            .map { $0.lines.joined(separator: "\n") }
+            .joined(separator: "\n")
+        let explicitMoney = scanKnownFields(rawScopedText)
         for (key, value) in scanKnownFields(scopedText) {
             if byKey[key] == nil {
                 byKey[key] = InvoiceField(key: key, label: key, value: value)
@@ -2151,6 +2226,22 @@ enum InvoiceExtractor {
                 byKey[key] = InvoiceField(key: key, label: key, value: value)
             }
         }
+        for key in ["subtotal", "discount", "taxableAmount", "tax",
+                    "deliveryFee", "total", "paid", "remaining"] {
+            if let value = explicitMoney[key], amountValue(value) != nil {
+                byKey[key] = InvoiceField(key: key, label: key, value: value)
+            }
+        }
+        // Explicit customer on one original line beats a shifted zip.
+        if byKey["client"] == nil
+            || !isValidField(key: "client", value: byKey["client"]!.value) {
+            for line in rawScopedText.components(separatedBy: .newlines) {
+                if let f = field(from: line), f.key == "client",
+                   isValidField(key: "client", value: f.value) {
+                    byKey["client"] = f; break
+                }
+            }
+        }
         data.summary = summaryOrder.compactMap { byKey[$0] }
 
         data.storeName = byKey["seller"]?.value
@@ -2159,7 +2250,8 @@ enum InvoiceExtractor {
             // name is its title line ("فاتورة صيدلية - صيدلية الشفاء"
             // / "INVOICE - Blue Ocean Electronics") or its first
             // plain line — always from that same page, never another.
-            let lines = scoped.first?.lines ?? []
+            let lines = (scoped.first?.lines ?? [])
+                + rawScopedText.components(separatedBy: .newlines)
             for line in lines {
                 let parts = line.components(separatedBy: " - ")
                 if parts.count >= 2,
