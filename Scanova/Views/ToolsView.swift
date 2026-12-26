@@ -628,6 +628,11 @@ struct InvoiceView: View {
     @State private var saved = false
     @State private var saveFailed = false
     @State private var shareItems: [Any]?
+    /// Optional Gemini extraction: OFF until the customer turns it on.
+    /// Page images then go to the owner's server + Google Gemini;
+    /// any failure falls back to on-device extraction.
+    @AppStorage("geminiInvoiceEnabled") private var geminiEnabled = false
+    @State private var extractionNote: String?
     private func warningText(_ w: String) -> String {
         let parts = w.components(separatedBy: "||")
         if parts.count == 2 { return l.ar ? parts[0] : parts[1] }
@@ -640,6 +645,18 @@ struct InvoiceView: View {
                       ? l.s("اختر مستند فاتورة", "Choose an invoice document")
                       : l.s("الفاتورة المختارة: \(docTitle)", "Chosen invoice: \(docTitle)"),
                       systemImage: docTitle.isEmpty ? "receipt" : "checkmark.circle.fill") }
+            Section {
+                Toggle(l.s("استخراج ذكي عبر Gemini (اختياري)",
+                           "Smart extraction via Gemini (optional)"),
+                       isOn: $geminiEnabled)
+                Text(l.s("عند التفعيل تُرسل صور صفحات الفاتورة إلى خادمنا ثم إلى Google Gemini لقراءتها بدقة أعلى. بدون تفعيل يبقى الاستخراج على جهازك فقط. إذا تعذّر الاتصال أو انتهت الحصة المجانية، يستخرج التطبيق على الجهاز تلقائياً.",
+                         "When on, invoice page images are sent to our server and then to Google Gemini for higher-accuracy reading. When off, extraction stays on your device only. If the connection fails or the free quota ends, the app extracts on-device automatically."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                if let extractionNote {
+                    Label(extractionNote, systemImage: "info.circle.fill")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             if loading {
                 HStack { ProgressView(); Text(l.s("جارٍ قراءة الملف…", "Reading file…")) }
             }
@@ -776,7 +793,20 @@ struct InvoiceView: View {
                     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         text = doc.ocrText
                     }
-                    data = InvoiceExtractor.extract(from: text)
+                    // Gemini only with the customer's explicit opt-in;
+                    // nil (offline/quota/not configured) = on-device.
+                    if geminiEnabled, let raw = store.data(for: doc),
+                       let smart = await GeminiInvoiceService.extract(pdfData: raw) {
+                        data = smart
+                        extractionNote = l.s("تم الاستخراج عبر Gemini — راجع البيانات قبل الاعتماد.",
+                                             "Extracted via Gemini — review before relying.")
+                    } else {
+                        data = InvoiceExtractor.extract(from: text)
+                        extractionNote = geminiEnabled
+                            ? l.s("تعذّر استخراج Gemini، فتم الاستخراج على الجهاز.",
+                                  "Gemini extraction unavailable, so it was extracted on-device.")
+                            : l.s("تم الاستخراج على الجهاز.", "Extracted on-device.")
+                    }
                     loading = false
                 }
             }

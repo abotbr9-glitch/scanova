@@ -1790,4 +1790,12 @@ final class ICloudBackupTests: XCTestCase {
                        9619.08, accuracy: 0.001)
         XCTAssertEqual(shifted.storeName, "شركة الأفق للتقنية والأجهزة")
     }
+
+    func testGeminiServiceFallsBackOnInvalidPDF() async {
+        // No key is embedded; endpoint is the owner's Worker only.
+        XCTAssertEqual(GeminiInvoiceService.endpoint.host,
+                       "paxdoc-invoice.paxdoc-sultan509.workers.dev")
+        let result = await GeminiInvoiceService.extract(pdfData: Data("not a pdf".utf8))
+        XCTAssertNil(result, "invalid input must fall back to on-device extraction")
+    }
 }
