@@ -1204,6 +1204,38 @@ final class ICloudBackupTests: XCTestCase {
         XCTAssertFalse(ICloudBackup.allUploaded(cloudRoot: dir))
     }
 
+    func testPendingUploadsNamesStrandedFiles() throws {
+        // The orange status must say WHICH files are not uploaded and
+        // why, instead of a bare "not finished" for five minutes.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertEqual(ICloudBackup.pendingUploads(cloudRoot: dir).first?.reason,
+                       "missing")
+        try Data("{}".utf8).write(to: dir.appendingPathComponent("index.json"))
+        try Data("pdf".utf8).write(to: dir.appendingPathComponent("a.pdf"))
+        let pending = ICloudBackup.pendingUploads(cloudRoot: dir)
+        XCTAssertEqual(pending.map(\.name), ["a.pdf", "index.json"])
+        XCTAssertTrue(pending.allSatisfy { $0.reason == "not-ubiquitous" })
+        XCTAssertTrue(ICloudBackup.pendingDescription(pending)
+            .contains("index.json [not-ubiquitous]"))
+    }
+
+    func testMergeOrderDeterministicForEqualDates() {
+        // Regression: the documents sort comparator mixed $0/$1, so
+        // equal-date documents could order differently per sync,
+        // rewriting index.json and restarting its upload each time.
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let docs = (0..<12).map { _ in doc(UUID(), "d", modified: date) }
+        let a = ICloudBackup.merge(local: DocumentStore.Index(documents: docs),
+                                   cloud: DocumentStore.Index())
+        let b = ICloudBackup.merge(
+            local: DocumentStore.Index(documents: Array(docs.reversed())),
+            cloud: DocumentStore.Index(documents: Array(docs.shuffled())))
+        XCTAssertEqual(a.documents.map(\.id), b.documents.map(\.id))
+    }
+
     func testSyncIsIdempotentSoUploadCanFinish() throws {
         // Regression: every sync used to recopy identical files and
         // rewrite index.json, restarting the upload forever, so the
