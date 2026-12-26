@@ -1534,6 +1534,13 @@ enum InvoiceExtractor {
             guard let r = line.range(of: sep) else { continue }
             let label = String(line[..<r.lowerBound]).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
             let value = String(line[r.upperBound...]).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'`")))
+            // "INVOICE - Blue Ocean Electronics": the title word is
+            // not an invoice number; the name after it is the seller.
+            if ["invoice", "tax invoice", "credit note", "receipt",
+                "فاتوره", "فاتوره ضريبيه"].contains(TextNormalizer.normalize(label)),
+               isValidField(key: "seller", value: value) {
+                return InvoiceField(key: "seller", label: label, value: value)
+            }
             if let key = canonicalKey(forLabel: label), !value.isEmpty {
                 return InvoiceField(key: key, label: label, value: value)
             }
@@ -2066,6 +2073,12 @@ enum InvoiceExtractor {
                 if byKey[key] == nil { byKey[key] = f }
                 else if amountValue(byKey[key]!.value) == nil,
                         amountValue(f.value) != nil { byKey[key] = f }
+                // Grand total comes after the subtotal line that may
+                // share the "total" label (المجموع: 129 then
+                // الإجمالي: 148.35): the LAST numeric total wins.
+                else if key == "total", amountValue(f.value) != nil {
+                    byKey[key] = f
+                }
             }
         }
         // A key that also got a valid value needs no review flag.
